@@ -317,7 +317,7 @@
     <string name="ai_chip_to_hebrew">תרגם לעברית</string>
     <string name="ai_send">שליחה</string>
     <string name="ai_notice_title">לפני השימוש ב-AI</string>
-    <string name="ai_notice_body">כדי לערוך עם AI, הטקסט של הקובץ נשלח בחיבור מוצפן לשרת של AllFiles, ומשם לשירות AI ‏(Mistral‏, Groq או Google Gemini). אל תשלחו קבצים עם סיסמאות, מספרי זהות או פרטים פרטיים אחרים. השירות החינמי של Google Gemini עשוי להשתמש בטקסט כדי לשפר את המוצרים של Google. התוצאה מוצגת לכם קודם — שום דבר לא משתנה עד שתקישו על \"החלה\".</string>
+    <string name="ai_notice_body">כדי לערוך עם AI, הטקסט של הקובץ נשלח בחיבור מוצפן לשרת של AllFiles, ומשם לשירות AI ‏(Mistral‏, Groq‏, Google Gemini או Cloudflare). אל תשלחו קבצים עם סיסמאות, מספרי זהות או פרטים פרטיים אחרים. השירות החינמי של Google Gemini עשוי להשתמש בטקסט כדי לשפר את המוצרים של Google. התוצאה מוצגת לכם קודם — שום דבר לא משתנה עד שתקישו על \"החלה\".</string>
     <string name="ai_notice_ok">הבנתי</string>
     <string name="ai_sign_in_title">צריך להתחבר כדי להשתמש ב-AI</string>
     <string name="ai_sign_in_body">העריכה עם AI חינמית, אבל צריך חשבון עם אימייל מאומת, כדי למנוע שימוש לרעה בשירות.</string>

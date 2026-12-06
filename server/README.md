@@ -6,8 +6,8 @@ answer has the right shape, and sends it back.
 
 **The AI API keys live only here, as Cloudflare secrets.** They are never in the app, in `wrangler.toml` or in git.
 
-Everything below uses free plans: Cloudflare Workers Free (100,000 requests a day), Mistral's free "Experiment"
-plan, Groq's free tier and (optional) Google Gemini's free tier.
+Everything below uses free plans: Cloudflare Workers Free (100,000 requests a day, plus a daily Workers AI
+allowance), Mistral's free "Experiment" plan, and the free tiers of Groq, Cerebras, Google Gemini and OpenRouter.
 
 ## How it works
 
@@ -16,15 +16,19 @@ plan, Groq's free tier and (optional) Google Gemini's free tier.
 | `GET /health` | Returns `{"ok":true}`. Use it to check the server is up. |
 | `POST /ai/edit` | Needs `Authorization: Bearer <Firebase ID token>`. Body: `format` (`text`, `paragraphs` or `table`), `instruction`, and the content. |
 
-Providers are tried in order: **Mistral → Groq → Gemini** (Gemini only if `GEMINI_ENABLED = "true"`).
-Each gets 30 seconds. A provider without a key is skipped. If all fail the app shows "The AI is busy".
+Providers are tried in order: **Mistral → Groq → Cerebras → Gemini → OpenRouter → Cloudflare Workers AI**.
+Each gets 30 seconds. A provider without a key is skipped (Gemini also needs `GEMINI_ENABLED = "true"`).
+Workers AI needs no key: it runs in your Cloudflare account, so it is the last safety net.
+A provider that answers "rate limit reached" (HTTP 429) moves to the back of the line for up to 10 minutes.
+`GET /health` lists the providers that are set up. If all fail the app shows "The AI is busy".
 
 Errors: `400` bad request, `401` not signed in / expired token, `403` e-mail not confirmed, `413` too large,
 `503` all providers busy.
 
-> Privacy: Gemini's free tier may use prompts to improve Google's products, so it is **off** by default.
-> Mistral's free plan may also use data for training unless you opt out in its console
-> (Admin → Privacy). Groq does not train on API data. The app shows users a one-time notice about this.
+> Privacy: Gemini's free tier and some of OpenRouter's free models may use prompts to improve their products.
+> Mistral's free plan may also use data for training unless you opt out in its console (Admin → Privacy).
+> Groq, Cerebras and Cloudflare Workers AI say they don't train on API data. The app shows users a one-time
+> notice that names these services.
 
 ## 1. Get the free API keys
 
@@ -33,7 +37,16 @@ You need at least one. Two is better (if one is busy, the next one is used).
 1. **Mistral** – go to <https://console.mistral.ai>, sign up, choose the free *Experiment* plan
    (it asks for a phone number, not a card), then **API Keys → Create new key**. Copy it.
 2. **Groq** – go to <https://console.groq.com>, sign up, then **API Keys → Create API Key**. Copy it.
-3. **Gemini (optional)** – go to <https://aistudio.google.com/apikey>, sign in with Google, **Create API key**.
+3. **Cerebras (not used now)** – the server supports it, but its sign-up now asks for payment details, so it
+   is left out. If that changes: <https://cloud.cerebras.ai> → **API Keys**, then add the key as below and add
+   Cerebras back to the app's AI notice (`ai_notice_body`).
+4. **Gemini (optional)** – go to <https://aistudio.google.com/apikey>, sign in with Google, **Create API key**.
+   Don't add billing to that Google project: it then stays free and can never charge you.
+5. **OpenRouter (not used now)** – supported by the server, but left out because sign-up wasn't smooth. If you
+   add it later (<https://openrouter.ai> → **Keys**), only `:free` models are used; also add OpenRouter back to
+   the app's AI notice, since some free models may train on prompts.
+
+Cloudflare Workers AI needs no key.
 
 Keep the keys somewhere safe (a password manager). Never paste them into the app's code.
 
@@ -68,11 +81,13 @@ npx wrangler secret put MISTRAL_API_KEY
 npx wrangler secret put GROQ_API_KEY
 ```
 
-Optional, only if you turn Gemini on (`GEMINI_ENABLED = "true"` in `wrangler.toml`):
+Optional:
 
 ```powershell
 npx wrangler secret put GEMINI_API_KEY
 ```
+
+(Gemini is used only while `GEMINI_ENABLED = "true"` in `wrangler.toml`.)
 
 ## 4. Deploy
 
@@ -105,8 +120,8 @@ Checks: `npm run typecheck` and `npm test`.
 
 ## Changing models or limits
 
-Edit the `[vars]` in `wrangler.toml` (`MISTRAL_MODEL`, `GROQ_MODEL`, `GEMINI_MODEL`, `MAX_CONTENT_CHARS`,
-`PROVIDER_TIMEOUT_SECONDS`) and run `npm run deploy` again. If you change `MAX_CONTENT_CHARS`, also change
+Edit the `[vars]` in `wrangler.toml` (`MISTRAL_MODEL`, `GROQ_MODEL`, `CEREBRAS_MODEL`, `GEMINI_MODEL`,
+`OPENROUTER_MODELS`, `WORKERS_AI_MODEL`, `MAX_CONTENT_CHARS`, `PROVIDER_TIMEOUT_SECONDS`) and run `npm run deploy` again. If you change `MAX_CONTENT_CHARS`, also change
 `AiPayload.MAX_CHARS` in the app.
 
 ## Limits and abuse

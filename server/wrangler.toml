@@ -12,7 +12,16 @@ GEMINI_ENABLED = "true"
 MISTRAL_MODEL = "mistral-small-latest"
 GROQ_MODEL = "llama-3.3-70b-versatile"
 GEMINI_MODEL = "gemini-2.5-flash"
+CEREBRAS_MODEL = "gpt-oss-120b"
+# OpenRouter's free models, tried in this order (check https://openrouter.ai/models?q=free if one disappears).
+OPENROUTER_MODELS = "google/gemma-4-31b-it:free,nvidia/nemotron-3.5-super-vl:free,google/gemma-4-26b-a4b-it:free"
+# Cloudflare's own model: the last fallback, needs no key (free daily allowance on the Workers Free plan).
+WORKERS_AI_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
 # Largest file content (characters) accepted in one request.
 MAX_CONTENT_CHARS = "60000"
 # Seconds to wait for one AI provider before trying the next one.
 PROVIDER_TIMEOUT_SECONDS = "30"
+
+# Cloudflare Workers AI (no API key: it uses this Cloudflare account).
+[ai]
+binding = "AI"

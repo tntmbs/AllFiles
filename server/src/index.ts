@@ -1,5 +1,5 @@
 import { AuthError, verifyFirebaseToken } from "./auth";
-import { buildPrompt, providers, ProviderError, type Env } from "./providers";
+import { buildPrompt, byAvailability, coolDown, providers, ProviderError, type Env } from "./providers";
 import { contentSize, EditRequest, parseResult } from "./schema";
 
 /**
@@ -50,7 +50,7 @@ async function edit(request: Request, env: Env): Promise<Response> {
 
   const { system, user } = buildPrompt(req);
   const timeoutMs = (Number(env.PROVIDER_TIMEOUT_SECONDS) || 30) * 1000;
-  for (const provider of providers(env)) {
+  for (const provider of byAvailability(providers(env))) {
     try {
       const raw = await provider.call(system, user, AbortSignal.timeout(timeoutMs));
       const result = parseResult(raw, req);
@@ -59,6 +59,7 @@ async function edit(request: Request, env: Env): Promise<Response> {
     } catch (e) {
       // Rate limits (429), server errors and timeouts: try the next provider. Never log the content.
       const status = e instanceof ProviderError ? e.status : "timeout/network";
+      if (status === 429) coolDown(provider.name, (e as ProviderError).retryAfterSeconds);
       console.warn(`${provider.name} failed: ${status}`);
     }
   }
