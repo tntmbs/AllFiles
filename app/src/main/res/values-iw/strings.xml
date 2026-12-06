@@ -28,9 +28,6 @@
     <string name="action_undo">ביטול פעולה</string>
 
     <!-- Home -->
-    <string name="tab_recents">אחרונים</string>
-    <string name="tab_browse">עיון</string>
-    <string name="browse_explain">בחרו כל קובץ בטלפון, בתיקיית ההורדות או בכונן ענן, ו־AllFiles יפתח אותו.</string>
     <string name="recents_search_hint">חיפוש בקבצים אחרונים</string>
     <string name="recents_clear_all">ניקוי הכול</string>
     <string name="recents_clear_all_confirm">להסיר את כל הקבצים מהרשימה? הקבצים שלכם לא יימחקו; יימחקו רק העותקים ש־AllFiles שומרת של קבצים שהתקבלו מאפליקציות אחרות.</string>
@@ -356,4 +353,14 @@
     <string name="update_permission_open">פתיחת ההגדרות</string>
     <string name="update_notif_title">יש עדכון ל-AllFiles</string>
     <string name="update_notif_body">גרסה %1$s מוכנה. הקישו כדי לעדכן.</string>
+    <string name="home_subtitle">פותחים, צופים ועורכים כמעט כל קובץ. מהיר, פרטי וחינמי.</string>
+    <string name="home_recent_title">קבצים אחרונים</string>
+    <string name="home_categories_title">פתיחה לפי סוג</string>
+    <string name="cat_pdf">PDF</string>
+    <string name="cat_documents">מסמכים</string>
+    <string name="cat_spreadsheets">גיליונות</string>
+    <string name="cat_slides">מצגות</string>
+    <string name="cat_images">תמונות</string>
+    <string name="cat_media">שמע ווידאו</string>
+    <string name="error_pdf_password">ה-PDF הזה מוגן בסיסמה. AllFiles עדיין לא יכולה לפתוח קובצי PDF עם סיסמה.</string>
 </resources>

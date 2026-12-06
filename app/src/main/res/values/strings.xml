@@ -30,9 +30,6 @@
     <string name="action_undo">Undo</string>
 
     <!-- Home -->
-    <string name="tab_recents">Recents</string>
-    <string name="tab_browse">Browse</string>
-    <string name="browse_explain">Pick any file on your phone, in Downloads, or in a cloud drive. AllFiles will open it.</string>
     <string name="recents_search_hint">Search recent files</string>
     <string name="recents_clear_all">Clear all</string>
     <string name="recents_clear_all_confirm">Remove all files from Recents? Your files are not deleted; only copies AllFiles keeps of files received from other apps are removed.</string>
@@ -360,4 +357,14 @@
     <string name="update_permission_open">Open settings</string>
     <string name="update_notif_title">AllFiles update available</string>
     <string name="update_notif_body">Version %1$s is ready. Tap to update.</string>
+    <string name="home_subtitle">Open, view and edit almost any file. Fast, private, free.</string>
+    <string name="home_recent_title">Recent files</string>
+    <string name="home_categories_title">Open by type</string>
+    <string name="cat_pdf">PDF</string>
+    <string name="cat_documents">Documents</string>
+    <string name="cat_spreadsheets">Spreadsheets</string>
+    <string name="cat_slides">Slides</string>
+    <string name="cat_images">Images</string>
+    <string name="cat_media">Audio &amp; video</string>
+    <string name="error_pdf_password">This PDF is protected with a password. AllFiles can\'t open password-protected PDFs yet.</string>
 </resources>

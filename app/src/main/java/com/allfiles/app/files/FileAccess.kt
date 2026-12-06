@@ -42,14 +42,20 @@ class FileAccess(private val context: Context) {
         var name: String? = null
         var size = -1L
         var modified = 0L
-        resolver.query(uri, null, null, null, null)?.use { c ->
-            if (c.moveToFirst()) {
-                c.getColumnIndex(OpenableColumns.DISPLAY_NAME).takeIf { it >= 0 && !c.isNull(it) }?.let { name = c.getString(it) }
-                c.getColumnIndex(OpenableColumns.SIZE).takeIf { it >= 0 && !c.isNull(it) }?.let { size = c.getLong(it) }
-                c.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED).takeIf { it >= 0 && !c.isNull(it) }
-                    ?.let { modified = c.getLong(it) }
+        // Some apps' providers (chat apps, for example) reject this query or some columns: then we use what we can
+        // get from the URI itself instead of failing.
+        runCatching {
+            resolver.query(uri, null, null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    runCatching { c.getColumnIndex(OpenableColumns.DISPLAY_NAME).takeIf { it >= 0 && !c.isNull(it) }?.let { name = c.getString(it) } }
+                    runCatching { c.getColumnIndex(OpenableColumns.SIZE).takeIf { it >= 0 && !c.isNull(it) }?.let { size = c.getLong(it) } }
+                    runCatching {
+                        c.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED).takeIf { it >= 0 && !c.isNull(it) }
+                            ?.let { modified = c.getLong(it) }
+                    }
+                }
             }
-        }
+        }.onFailure { android.util.Log.w("AllFiles", "File info query failed for $uri", it) }
         val finalName = name ?: uri.lastPathSegment?.substringAfterLast('/') ?: "file"
         val mime = runCatching { resolver.getType(uri) }.getOrNull()?.takeIf { it != "application/octet-stream" }
             ?: mimeFromName(finalName)

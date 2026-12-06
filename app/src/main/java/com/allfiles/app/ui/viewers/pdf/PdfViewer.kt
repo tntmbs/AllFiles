@@ -6,6 +6,7 @@ import android.app.Application
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.ext.SdkExtensions
+import android.util.Log
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -42,7 +43,6 @@ import androidx.pdf.viewer.fragment.PdfViewerFragment
 import com.allfiles.app.R
 import com.allfiles.app.ui.file.DocumentHost
 import com.allfiles.app.ui.file.OpenedFile
-import com.allfiles.app.ui.viewers.office.CenteredMessage
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -110,7 +110,8 @@ class PdfDocViewModel(app: Application, val file: OpenedFile) : AndroidViewModel
 
     var loaded by mutableStateOf(false)
         private set
-    var errorRes by mutableStateOf<Int?>(null)
+    /** True when the androidx.pdf viewer failed (or is too slow) on this phone: show the built-in renderer instead. */
+    var useFallback by mutableStateOf(false)
         private set
 
     /** Changing this creates a fresh fragment (used to throw away drafts and to show the saved file). */
@@ -126,11 +127,22 @@ class PdfDocViewModel(app: Application, val file: OpenedFile) : AndroidViewModel
 
     override fun onLoaded() {
         loaded = true
-        errorRes = null
     }
 
     override fun onLoadError(error: Throwable) {
-        errorRes = R.string.error_pdf_open
+        Log.w("AllFiles-PDF", "androidx.pdf couldn't open the file; using the built-in viewer", error)
+        switchToFallback()
+    }
+
+    fun switchToFallback() {
+        if (useFallback) return
+        editingState = false
+        dirtyState = false
+        editFragment?.callbacks = null
+        (plainFragment as? PlainPdfFragment)?.callbacks = null
+        editFragment = null
+        plainFragment = null
+        useFallback = true
     }
 
     override fun onEditsApplied(handle: PdfWriteHandle) {
@@ -153,7 +165,7 @@ class PdfDocViewModel(app: Application, val file: OpenedFile) : AndroidViewModel
     }
 
     override val canPrintHtml: Boolean get() = false
-    override val canEdit: Boolean get() = editSupported && loaded && editFragment != null
+    override val canEdit: Boolean get() = !useFallback && editSupported && loaded && editFragment != null
     override val isEditing: Boolean get() = editingState
     override val isDirty: Boolean get() = dirtyState
 
@@ -220,9 +232,16 @@ fun PdfViewer(file: OpenedFile, onHost: (DocumentHost?) -> Unit) {
     }
     LaunchedEffect(vm) { vm.watchDirty() }
 
-    val error = vm.errorRes
-    if (error != null) {
-        CenteredMessage(error)
+    // If the androidx.pdf viewer hasn't shown the file after a while, it is probably stuck on this phone.
+    LaunchedEffect(vm, vm.fragmentKey) {
+        delay(8_000)
+        if (!vm.loaded && !vm.useFallback) {
+            Log.w("AllFiles-PDF", "androidx.pdf didn't load in time; using the built-in viewer")
+            vm.switchToFallback()
+        }
+    }
+    if (vm.useFallback) {
+        SimplePdfViewer(file.readUri)
         return
     }
     Column(Modifier.fillMaxSize()) {

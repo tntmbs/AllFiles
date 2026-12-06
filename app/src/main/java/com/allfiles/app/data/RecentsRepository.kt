@@ -183,7 +183,13 @@ class RecentsRepository(
     }
 
     private fun newCopyFile(name: String): File {
-        val safe = name.replace(Regex("[\\\\/:*?\"<>|\\u0000]"), "_").ifBlank { "file" }
+        var safe = name.replace(Regex("[\\\\/:*?\"<>|\\u0000]"), "_").ifBlank { "file" }
+        // Android limits a file name to 255 bytes (a Hebrew letter takes 2): shorten long names, keep the extension.
+        if (safe.toByteArray().size > 200) {
+            val dot = safe.lastIndexOf('.')
+            val ext = if (dot > 0 && safe.length - dot <= 10) safe.substring(dot) else ""
+            safe = safe.removeSuffix(ext).take(80) + ext
+        }
         return File(File(copiesDir, UUID.randomUUID().toString()), safe)
     }
 

@@ -85,6 +85,7 @@ class MainActivity : AppCompatActivity() {
             incoming.value = try {
                 IncomingEvent.Open(appContainer.recents.addIncoming(uri, flags))
             } catch (e: Exception) {
+                android.util.Log.w("AllFiles", "Couldn't open incoming file $uri (action ${intent?.action})", e)
                 IncomingEvent.Failed
             }
         }

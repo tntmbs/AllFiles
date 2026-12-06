@@ -23,11 +23,23 @@ import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.automirrored.filled.TextSnippet
 import androidx.compose.material.icons.filled.VideoFile
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import com.allfiles.app.R
@@ -52,6 +64,40 @@ fun iconFor(kind: Kind): ImageVector = when (kind) {
     Kind.FONT -> Icons.Filled.FontDownload
     Kind.GOOGLE_SHORTCUT, Kind.UNSUPPORTED -> Icons.Filled.Block
     Kind.UNKNOWN -> Icons.AutoMirrored.Filled.InsertDriveFile
+}
+
+/** A bright colour per file type, used for icon tiles so files are easy to tell apart at a glance. */
+fun colorFor(kind: Kind): Color = when (kind) {
+    Kind.PDF -> Color(0xFFE5393B)
+    Kind.DOCX, Kind.DOC, Kind.ODT, Kind.RTF -> Color(0xFF2F6FED)
+    Kind.CSV, Kind.TSV, Kind.XLSX, Kind.XLS, Kind.ODS -> Color(0xFF1E9E5A)
+    Kind.PPTX, Kind.PPT, Kind.ODP -> Color(0xFFF2711C)
+    Kind.IMAGE -> Color(0xFF9C4DF4)
+    Kind.VIDEO -> Color(0xFFD6336C)
+    Kind.AUDIO, Kind.MIDI -> Color(0xFFEC4899)
+    Kind.ARCHIVE -> Color(0xFFD99A00)
+    Kind.CODE, Kind.DATA, Kind.HTML -> Color(0xFF0F9D9A)
+    Kind.ACCESS_DB, Kind.SQLITE_DB -> Color(0xFF6D5AE6)
+    Kind.EPUB -> Color(0xFF8D6E63)
+    Kind.VCARD, Kind.ICALENDAR -> Color(0xFF0EA5E9)
+    Kind.FONT -> Color(0xFF475569)
+    Kind.PLAIN_TEXT, Kind.MARKDOWN -> Color(0xFF64748B)
+    Kind.GOOGLE_SHORTCUT, Kind.UNSUPPORTED, Kind.UNKNOWN -> Color(0xFF78716C)
+}
+
+/** A rounded tile in the file type's colour with a white icon. */
+@Composable
+fun KindTile(kind: Kind, size: Dp = 48.dp, modifier: Modifier = Modifier) {
+    val c = colorFor(kind)
+    Box(
+        modifier
+            .size(size)
+            .clip(RoundedCornerShape(size / 3.2f))
+            .background(Brush.linearGradient(listOf(c, c.copy(alpha = 0.78f)))),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(iconFor(kind), contentDescription = null, tint = Color.White, modifier = Modifier.size(size * 0.52f))
+    }
 }
 
 fun kindFromName(name: String): Kind = runCatching { Kind.valueOf(name) }.getOrDefault(Kind.UNKNOWN)
@@ -113,6 +159,7 @@ fun AppListItem(
         leadingContent = leadingContent,
         supportingContent = supportingContent,
         trailingContent = trailingContent,
+        colors = ListItemDefaults.colors(leadingIconColor = MaterialTheme.colorScheme.primary),
         content = headlineContent,
     )
 }

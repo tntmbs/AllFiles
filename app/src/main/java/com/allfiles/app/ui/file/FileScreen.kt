@@ -35,6 +35,8 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.Row
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -58,6 +60,8 @@ import com.allfiles.app.files.Kind
 import com.allfiles.app.ui.common.BackButton
 import com.allfiles.app.ui.common.formatDate
 import com.allfiles.app.ui.common.formatSize
+import com.allfiles.app.ui.common.KindTile
+import com.allfiles.app.ui.common.colorFor
 import com.allfiles.app.ui.common.kindLabel
 import com.allfiles.app.ui.viewers.CantOpenScreen
 import com.allfiles.app.ui.viewers.HexViewer
@@ -163,12 +167,28 @@ fun FileScreen(
                     }
                 },
                 title = {
-                    Text(
-                        file?.facts?.name ?: "",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.titleMedium.copy(textDirection = TextDirection.Content),
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (file != null) {
+                            KindTile(file.type.kind, size = 34.dp)
+                            Spacer(Modifier.width(12.dp))
+                        }
+                        Column {
+                            Text(
+                                file?.facts?.name ?: "",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.titleMedium.copy(textDirection = TextDirection.Content),
+                            )
+                            if (file != null) {
+                                Text(
+                                    kindLabel(context, file.type.kind),
+                                    maxLines = 1,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = colorFor(file.type.kind),
+                                )
+                            }
+                        }
+                    }
                 },
                 actions = {
                     if (file != null) {

@@ -27,6 +27,10 @@ class AllFilesApp : Application(), SingletonImageLoader.Factory {
 
     override fun onCreate() {
         super.onCreate()
+        // The PDF viewer renders in a separate, locked-down helper process (androidx.pdf's PdfDocumentService), and
+        // Android runs this onCreate there too. That process may not use notifications, the database, etc., so
+        // setting them up there crashed it and PDFs never loaded. Only set up the app in the main process.
+        if (android.os.Process.isIsolated() || getProcessName() != packageName) return
         // Apache POI (Office files) reads XML through StAX; Android has none built in, so point POI's
         // shaded StAX API at the Aalto parser bundled in the POI jar.
         System.setProperty("org.apache.poi.javax.xml.stream.XMLInputFactory", "com.fasterxml.aalto.stax.InputFactoryImpl")
