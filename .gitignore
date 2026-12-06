@@ -1,0 +1,32 @@
+# Build output
+.gradle/
+build/
+app/build/
+server/node_modules/
+server/.wrangler/
+*.apk
+*.aab
+captures/
+.externalNativeBuild/
+.cxx/
+
+# IDE
+.idea/
+*.iml
+.kotlin/
+
+# Secrets - NEVER commit these
+local.properties
+keystore.properties
+*.jks
+*.keystore
+.env
+.env.*
+!.env.example
+.dev.vars
+google-services.json
+
+# OS
+.DS_Store
+Thumbs.db
+third_party/

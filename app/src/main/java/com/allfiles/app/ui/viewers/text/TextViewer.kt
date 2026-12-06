@@ -1,0 +1,362 @@
+// The editor uses the value-based BasicTextField + VisualTransformation on purpose: it is the only text field
+// API that can colour code with span styles (the newer state-based field's OutputTransformation can't yet).
+@file:Suppress("DEPRECATION")
+
+package com.allfiles.app.ui.viewers.text
+
+import android.annotation.SuppressLint
+import android.app.Application
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.allfiles.app.R
+import com.allfiles.app.files.HtmlExport
+import com.allfiles.app.files.Kind
+import com.allfiles.app.ui.file.DocumentHost
+import com.allfiles.app.ui.file.OpenedFile
+import com.allfiles.app.ui.theme.LocalCodeColors
+import com.allfiles.app.ui.theme.LocalIsDark
+import kotlinx.coroutines.launch
+
+@Composable
+fun TextViewer(file: OpenedFile, forcedText: Boolean, onHost: (DocumentHost?) -> Unit, onMessage: (Int) -> Unit) {
+    val app = LocalContext.current.applicationContext as Application
+    val vm: TextDocViewModel = viewModel(
+        key = "text-${file.recent.id}-$forcedText",
+        factory = TextDocViewModel.factory(app, file, forcedText),
+    )
+    DisposableEffect(vm) {
+        onHost(vm)
+        onDispose { onHost(null) }
+    }
+
+    when {
+        vm.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        vm.errorRes != null -> Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
+            Text(stringResource(vm.errorRes!!), textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge)
+        }
+        else -> Column(Modifier.fillMaxSize()) {
+            vm.readOnlyReason?.let { reason ->
+                Banner(stringResource(if (reason == ReadOnlyReason.LARGE) R.string.text_large_read_only else R.string.text_not_text_read_only))
+            }
+            val hasPreview = !vm.isEditing && (vm.kind == Kind.MARKDOWN || vm.kind == Kind.HTML)
+            Toolbar(vm, hasPreview)
+            if (vm.findOpen && !(hasPreview && vm.preview)) FindBar(vm, onMessage)
+            HorizontalDivider()
+            when {
+                hasPreview && vm.preview -> Preview(vm)
+                vm.isEditing -> Editor(vm)
+                else -> LinesView(vm)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Banner(text: String) {
+    Surface(color = MaterialTheme.colorScheme.tertiaryContainer, modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            color = MaterialTheme.colorScheme.onTertiaryContainer,
+            style = MaterialTheme.typography.bodyMedium,
+        )
+    }
+}
+
+@Composable
+private fun Toolbar(vm: TextDocViewModel, hasPreview: Boolean) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (hasPreview) {
+            SingleChoiceSegmentedButtonRow(Modifier.weight(1f).padding(vertical = 4.dp)) {
+                SegmentedButton(
+                    selected = vm.preview,
+                    onClick = { vm.preview = true },
+                    shape = SegmentedButtonDefaults.itemShape(0, 2),
+                ) { Text(stringResource(R.string.text_preview)) }
+                SegmentedButton(
+                    selected = !vm.preview,
+                    onClick = { vm.preview = false },
+                    shape = SegmentedButtonDefaults.itemShape(1, 2),
+                ) { Text(stringResource(R.string.text_source)) }
+            }
+        } else if (vm.isEditing) {
+            IconButton(onClick = vm::undo, enabled = vm.canUndo) {
+                Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = stringResource(R.string.action_undo))
+            }
+            IconButton(onClick = vm::redo, enabled = vm.canRedo) {
+                Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = stringResource(R.string.action_redo))
+            }
+            Box(Modifier.weight(1f))
+        } else {
+            Box(Modifier.weight(1f))
+        }
+        if (!(hasPreview && vm.preview)) {
+            IconButton(onClick = { vm.findOpen = !vm.findOpen; if (!vm.findOpen) vm.updateQuery("") else vm.updateQuery(vm.query) }) {
+                Icon(Icons.Filled.Search, contentDescription = stringResource(R.string.action_find))
+            }
+        }
+    }
+}
+
+@Composable
+private fun FindBar(vm: TextDocViewModel, onMessage: (Int) -> Unit) {
+    val scope = rememberCoroutineScope()
+    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = vm.query,
+                onValueChange = vm::updateQuery,
+                modifier = Modifier.weight(1f),
+                singleLine = true,
+                placeholder = { Text(stringResource(R.string.find_hint)) },
+                supportingText = {
+                    if (vm.query.isNotEmpty()) {
+                        val pos = if (vm.currentMatch >= 0) vm.currentMatch + 1 else 0
+                        Text(stringResource(R.string.find_count, pos, vm.matchCount))
+                    }
+                },
+            )
+            IconButton(onClick = { scope.launch { FindNav.request(vm, false) } }) {
+                Icon(Icons.Filled.KeyboardArrowUp, contentDescription = stringResource(R.string.find_previous))
+            }
+            IconButton(onClick = { scope.launch { FindNav.request(vm, true) } }) {
+                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = stringResource(R.string.find_next))
+            }
+            IconButton(onClick = { vm.findOpen = false; vm.updateQuery("") }) {
+                Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.action_close))
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            FilterChip(selected = vm.matchCase, onClick = vm::toggleMatchCase, label = { Text(stringResource(R.string.find_match_case)) })
+        }
+        if (vm.isEditing) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = vm.replacement,
+                    onValueChange = { vm.replacement = it },
+                    modifier = Modifier.weight(1f),
+                    singleLine = true,
+                    placeholder = { Text(stringResource(R.string.replace_hint)) },
+                )
+                TextButton(onClick = { scope.launch { vm.replaceCurrent()?.let { FindNav.jump(it) } } }) {
+                    Text(stringResource(R.string.replace_one))
+                }
+                TextButton(onClick = {
+                    val n = vm.replaceAll()
+                    if (n == 0) onMessage(R.string.find_none)
+                }) { Text(stringResource(R.string.replace_all)) }
+            }
+        }
+    }
+}
+
+/** Connects "find next/previous" to whichever view (lines or editor) is showing, so it can scroll. */
+private object FindNav {
+    var scrollTo: (suspend (offset: Int) -> Unit)? = null
+
+    suspend fun request(vm: TextDocViewModel, forward: Boolean) {
+        val offset = vm.step(forward) ?: return
+        jump(offset)
+    }
+
+    suspend fun jump(offset: Int) {
+        scrollTo?.invoke(offset)
+    }
+}
+
+/** Fast read-only view: one lazy row per line (works for very large files). */
+@Composable
+private fun LinesView(vm: TextDocViewModel) {
+    val data = vm.lines ?: return
+    val colors = LocalCodeColors.current
+    val listState = rememberLazyListState()
+    val digits = data.lines.size.toString().length
+    val numberWidth = with(LocalDensity.current) { (digits * 9 + 12).dp }
+    val textStyle = if (vm.monospace) TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 19.sp)
+    else TextStyle(fontSize = 16.sp, lineHeight = 24.sp)
+
+    DisposableEffect(listState) {
+        FindNav.scrollTo = { offset -> listState.animateScrollToItem(vm.lineOf(offset)) }
+        onDispose { FindNav.scrollTo = null }
+    }
+
+    SelectionContainer {
+        LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+            itemsIndexed(data.lines) { index, line ->
+                val annotated = remember(line, index, vm.query, vm.matchCase, colors, data) {
+                    highlightLine(line, data.lang, data.states?.getOrNull(index), colors, if (vm.findOpen) vm.query else "", vm.matchCase)
+                }
+                Row(Modifier.fillMaxWidth().padding(end = 8.dp)) {
+                    Text(
+                        (index + 1).toString(),
+                        modifier = Modifier.width(numberWidth).padding(end = 8.dp),
+                        style = textStyle.copy(color = colors.lineNumber, fontFamily = FontFamily.Monospace, fontSize = 12.sp, textAlign = TextAlign.End),
+                    )
+                    Text(
+                        annotated,
+                        modifier = Modifier.weight(1f),
+                        style = textStyle.copy(color = MaterialTheme.colorScheme.onSurface, textDirection = TextDirection.Content),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** The editor: a text field with line numbers drawn beside it, undo/redo and highlighting. */
+@Composable
+private fun Editor(vm: TextDocViewModel) {
+    val colors = LocalCodeColors.current
+    val scroll = rememberScrollState()
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val textStyle = if (vm.monospace) TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 19.sp)
+    else TextStyle(fontSize = 16.sp, lineHeight = 24.sp)
+    val numberStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = colors.lineNumber)
+    val lineCount = remember(vm.value.text) { vm.value.text.count { it == '\n' } + 1 }
+    val gutterWidth = with(density) { (lineCount.toString().length * 9 + 14).dp }
+    val transformation = CodeVisualTransformation(vm.editLang, colors, vm.highlightWhileEditing, if (vm.findOpen) vm.query else "", vm.matchCase)
+
+    DisposableEffect(scroll) {
+        FindNav.scrollTo = { offset ->
+            layout?.let { l ->
+                val o = offset.coerceIn(0, l.layoutInput.text.length)
+                val y = l.getBoundingBox(o.coerceAtMost((l.layoutInput.text.length - 1).coerceAtLeast(0))).top
+                scroll.animateScrollTo((y - 200f).toInt().coerceAtLeast(0))
+            }
+        }
+        onDispose { FindNav.scrollTo = null }
+    }
+
+    Row(Modifier.fillMaxSize().verticalScroll(scroll)) {
+        val l = layout
+        val heightDp = with(density) { (l?.size?.height ?: 0).toDp() }
+        Canvas(Modifier.width(gutterWidth).height(heightDp).background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))) {
+            if (l == null) return@Canvas
+            val text = l.layoutInput.text.text
+            val top = scroll.value.toFloat()
+            val bottom = top + scroll.viewportSize
+            val firstVisual = l.getLineForVerticalPosition(top)
+            val lastVisual = l.getLineForVerticalPosition(bottom)
+            // Logical line number of the first visible visual line.
+            var number = 1
+            val firstStart = l.getLineStart(firstVisual)
+            for (k in 0 until firstStart) if (text[k] == '\n') number++
+            for (v in firstVisual..lastVisual) {
+                val start = l.getLineStart(v)
+                val isLogicalStart = start == 0 || text.getOrNull(start - 1) == '\n'
+                if (v != firstVisual && isLogicalStart) number++
+                if (isLogicalStart) {
+                    val label = measurer.measure(number.toString(), numberStyle)
+                    val x = size.width - label.size.width - 6.dp.toPx()
+                    val y = l.getLineTop(v) + (l.getLineBottom(v) - l.getLineTop(v) - label.size.height) / 2
+                    drawText(label, topLeft = Offset(x, y))
+                }
+            }
+        }
+        BasicTextField(
+            value = vm.value,
+            onValueChange = vm::onEdit,
+            modifier = Modifier.weight(1f).padding(start = 6.dp, end = 8.dp),
+            textStyle = textStyle.copy(color = MaterialTheme.colorScheme.onSurface, textDirection = TextDirection.Content),
+            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+            visualTransformation = transformation,
+            onTextLayout = { layout = it },
+        )
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun Preview(vm: TextDocViewModel) {
+    val dark = LocalIsDark.current
+    val html = remember(vm.value.text, dark) {
+        if (vm.kind == Kind.MARKDOWN) HtmlExport.fromMarkdown(vm.name, vm.value.text, dark) else vm.value.text
+    }
+    AndroidView(
+        modifier = Modifier.fillMaxSize(),
+        factory = { ctx ->
+            WebView(ctx).apply {
+                // Preview only: no JavaScript, no network, no file access.
+                settings.javaScriptEnabled = false
+                settings.blockNetworkLoads = true
+                settings.allowFileAccess = false
+                settings.allowContentAccess = false
+                webViewClient = object : WebViewClient() {
+                    // Don't follow links out of the preview.
+                    override fun shouldOverrideUrlLoading(view: WebView, request: android.webkit.WebResourceRequest) = true
+                }
+            }
+        },
+        update = { view ->
+            // Reload only when the content changed.
+            if (view.tag != html) {
+                view.tag = html
+                view.loadDataWithBaseURL(null, html, "text/html", "utf-8", null)
+            }
+        },
+    )
+}

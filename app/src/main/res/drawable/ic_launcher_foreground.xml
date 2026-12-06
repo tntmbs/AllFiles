@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- AllFiles icon: a fanned stack of three documents. Content stays inside the 66dp safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- back sheet (tilted left) -->
+    <group android:pivotX="54" android:pivotY="80" android:rotation="-14">
+        <path android:fillColor="#FFB870" android:pathData="M38,30h24l8,8v38a3,3 0,0 1,-3 3H38a3,3 0,0 1,-3 -3V33a3,3 0,0 1,3 -3z" />
+    </group>
+    <!-- middle sheet (tilted right) -->
+    <group android:pivotX="54" android:pivotY="80" android:rotation="12">
+        <path android:fillColor="#9CF1F0" android:pathData="M38,30h24l8,8v38a3,3 0,0 1,-3 3H38a3,3 0,0 1,-3 -3V33a3,3 0,0 1,3 -3z" />
+    </group>
+    <!-- front sheet -->
+    <path android:fillColor="#FFFFFF" android:pathData="M39,28h23l10,10v39a3,3 0,0 1,-3 3H39a3,3 0,0 1,-3 -3V31a3,3 0,0 1,3 -3z" />
+    <!-- folded corner -->
+    <path android:fillColor="#CCE8E7" android:pathData="M62,28v8a2,2 0,0 0,2 2h8z" />
+    <!-- text lines -->
+    <path android:fillColor="#006A6A" android:pathData="M42,46h24v3.5H42z" />
+    <path android:fillColor="#006A6A" android:pathData="M42,54h24v3.5H42z" />
+    <path android:fillColor="#006A6A" android:pathData="M42,62h16v3.5H42z" />
+</vector>

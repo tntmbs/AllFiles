@@ -1,0 +1,18 @@
+# Cloudflare Worker for AllFiles AI editing. Deploy with: npx wrangler deploy  (see server/README.md)
+name = "allfiles-ai"
+main = "src/index.ts"
+compatibility_date = "2025-11-01"
+
+# Plain settings (not secret). The API KEYS are NOT here: set them with `npx wrangler secret put ...`.
+[vars]
+# Your Firebase project id (Firebase console > Project settings > General > Project ID).
+FIREBASE_PROJECT_ID = "your-firebase-project-id"
+# Gemini's free tier may use your prompts to improve Google's products, so it is off by default.
+GEMINI_ENABLED = "false"
+MISTRAL_MODEL = "mistral-small-latest"
+GROQ_MODEL = "llama-3.3-70b-versatile"
+GEMINI_MODEL = "gemini-2.5-flash"
+# Largest file content (characters) accepted in one request.
+MAX_CONTENT_CHARS = "60000"
+# Seconds to wait for one AI provider before trying the next one.
+PROVIDER_TIMEOUT_SECONDS = "30"

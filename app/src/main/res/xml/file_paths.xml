@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Folders of our own storage that may be shared with other apps through FileProvider. -->
+<paths>
+    <files-path name="copies" path="copies/" />
+    <cache-path name="cache" path="." />
+</paths>

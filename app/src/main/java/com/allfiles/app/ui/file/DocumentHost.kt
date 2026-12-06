@@ -1,0 +1,51 @@
+package com.allfiles.app.ui.file
+
+/**
+ * What a viewer offers to the file screen's top bar: printing its content, and (for editable viewers)
+ * entering edit mode and producing the bytes to save.
+ */
+interface DocumentHost {
+    /** HTML for printing, or null if this viewer prints through the file URI (PDF, images) or can't print. */
+    fun printHtml(): String? = null
+
+    /** True when [printHtml] returns something (cheap to check, unlike building the HTML). */
+    val canPrintHtml: Boolean get() = false
+
+    val canEdit: Boolean get() = false
+    val isEditing: Boolean get() = false
+    val isDirty: Boolean get() = false
+
+    fun startEditing() {}
+
+    /** Leaves edit mode and throws away unsaved changes. */
+    fun discardChanges() {}
+
+    /** The file's new content in its original format. */
+    suspend fun serialize(): ByteArray = throw UnsupportedOperationException()
+
+    /** Called after a successful Save: the current content is now the saved content. */
+    fun markSaved() {}
+
+    /**
+     * False when [serialize] produces a different format than the file has (e.g. an edited HEIC photo saved as
+     * JPG): then only "Save as copy" is offered, so a file never gets content that doesn't match its name.
+     */
+    val canOverwrite: Boolean get() = true
+
+    /** Suggested name and type for "Save as copy" (lets an editor change the extension). */
+    fun copyTarget(name: String, mime: String?): Pair<String, String> = name to (mime ?: "application/octet-stream")
+
+    // ---------------------------------------------------------------- AI editing
+
+    /** True when this viewer can send its content to the AI and take the answer back. */
+    val supportsAi: Boolean get() = false
+
+    /** The content to send to the AI (from the editor if editing), or null if it can't be sent. */
+    fun aiPayload(): com.allfiles.app.ai.AiPayload? = null
+
+    /** Puts the AI's answer into the editor (entering edit mode). False if it doesn't fit this file. */
+    fun applyAi(result: com.allfiles.app.ai.AiPayload): Boolean = false
+
+    /** Puts back what the editor had just before [applyAi]. */
+    fun undoAi() {}
+}

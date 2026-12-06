@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Weekly tips: shown one at a time, each once. -->
+    <string-array name="tips">
+        <item>Open any file from another app with "Open with → AllFiles", or share it to AllFiles.</item>
+        <item>Long-press a file in Recents to see where it is saved or to remove it from the list.</item>
+        <item>In a PDF, tap Edit to draw, highlight or fill in forms (on newer phones).</item>
+        <item>Archives (zip, rar, 7z) open like folders. Tap a file inside to open it without extracting everything.</item>
+        <item>Photos: tap Edit to crop, rotate or flip, and save as JPG, PNG or WEBP.</item>
+        <item>Audio keeps playing when you leave the app. Control it from the notification.</item>
+        <item>Any file can be opened in the hex viewer from the ⋮ menu.</item>
+        <item>Edit a text, Word or Excel file with AI: describe the change and check it before applying.</item>
+    </string-array>
+</resources>

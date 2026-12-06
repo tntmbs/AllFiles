@@ -1,0 +1,5 @@
+# Copy this file to .dev.vars for local testing with `npx wrangler dev`.
+# .dev.vars is in .gitignore: never commit real keys.
+MISTRAL_API_KEY=
+GROQ_API_KEY=
+GEMINI_API_KEY=
