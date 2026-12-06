@@ -6,7 +6,7 @@ compatibility_date = "2025-11-01"
 # Plain settings (not secret). The API KEYS are NOT here: set them with `npx wrangler secret put ...`.
 [vars]
 # Your Firebase project id (Firebase console > Project settings > General > Project ID).
-FIREBASE_PROJECT_ID = "your-firebase-project-id"
+FIREBASE_PROJECT_ID = "allfiles-1bffa"
 # Gemini's free tier may use your prompts to improve Google's products, so it is off by default.
 GEMINI_ENABLED = "false"
 MISTRAL_MODEL = "mistral-small-latest"
