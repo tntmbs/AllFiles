@@ -7,8 +7,8 @@ compatibility_date = "2025-11-01"
 [vars]
 # Your Firebase project id (Firebase console > Project settings > General > Project ID).
 FIREBASE_PROJECT_ID = "allfiles-1bffa"
-# Gemini's free tier may use your prompts to improve Google's products, so it is off by default.
-GEMINI_ENABLED = "false"
+# Gemini's free tier may use prompts to improve Google's products (the app's AI notice says so).
+GEMINI_ENABLED = "true"
 MISTRAL_MODEL = "mistral-small-latest"
 GROQ_MODEL = "llama-3.3-70b-versatile"
 GEMINI_MODEL = "gemini-2.5-flash"

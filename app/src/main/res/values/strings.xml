@@ -321,7 +321,7 @@
     <string name="ai_chip_to_hebrew">Translate to Hebrew</string>
     <string name="ai_send">Send</string>
     <string name="ai_notice_title">Before you use AI</string>
-    <string name="ai_notice_body">To edit with AI, the text of this file is sent over an encrypted connection to the AllFiles server, and from there to an AI service (Mistral, Groq or Google Gemini). Don\'t send files with passwords, ID numbers or other private details. You see the result first — nothing changes until you tap Apply.</string>
+    <string name="ai_notice_body">To edit with AI, the text of this file is sent over an encrypted connection to the AllFiles server, and from there to an AI service (Mistral, Groq or Google Gemini). Don\'t send files with passwords, ID numbers or other private details. Google Gemini\'s free service may use the text to improve Google\'s products. You see the result first — nothing changes until you tap Apply.</string>
     <string name="ai_notice_ok">I understand</string>
     <string name="ai_sign_in_title">Sign in to use AI</string>
     <string name="ai_sign_in_body">AI editing is free, but it needs an account with a confirmed e-mail, so the service isn\'t abused.</string>
