@@ -1,25 +1,46 @@
 package com.allfiles.app.ui.viewers.office
 
 import android.app.Application
+import android.widget.Toast
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AddBox
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -31,8 +52,10 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.allfiles.app.R
+import com.allfiles.app.ai.AiPayload
 import com.allfiles.app.appContainer
 import com.allfiles.app.files.Kind
+import com.allfiles.app.files.office.DocxIO
 import com.allfiles.app.files.office.OdfReader
 import com.allfiles.app.files.office.OfficeHtml
 import com.allfiles.app.files.office.SlideModel
@@ -43,9 +66,22 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** PowerPoint (.pptx: view + text edit; .ppt: view) and OpenDocument (.odp: view) presentations. */
+private const val PPTX_MIME = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+
+/**
+ * PowerPoint and OpenDocument presentations. .pptx files are edited in place: text boxes, table cells,
+ * existing speaker notes, and slides can be moved, duplicated, deleted and added. .ppt and .odp files are
+ * edited as a new PowerPoint copy.
+ */
 class SlidesDocViewModel(app: Application, private val file: OpenedFile) : AndroidViewModel(app), DocumentHost {
     private val access = app.appContainer.fileAccess
+
+    /** Edited as a new PowerPoint copy (the original is .ppt or .odp). */
+    val editsCopy = file.type.kind != Kind.PPTX
+    /** True once the slides shown are the PowerPoint copy's. State, so the Edit button appears then. */
+    private var baseIsCopy by mutableStateOf(false)
+    var copyFailed by mutableStateOf(false)
+        private set
 
     var loading by mutableStateOf(true)
         private set
@@ -53,11 +89,18 @@ class SlidesDocViewModel(app: Application, private val file: OpenedFile) : Andro
         private set
     var slides by mutableStateOf<List<SlideModel>>(emptyList())
         private set
+    /** A slide change (move, copy...) is running. */
+    var busy by mutableStateOf(false)
+        private set
 
-    /** Edited text of a box, keyed by "slide:boxIndex", as one string with a line per paragraph. */
+    /** Edited texts: "b:slide:box" text boxes, "c:slide:table:row:col" table cells, "n:slide" notes. */
     val edits = mutableStateMapOf<String, String>()
 
+    /** The file (or its PowerPoint copy) as last saved. */
     private var savedBytes: ByteArray? = null
+    /** [savedBytes] plus the slide changes made since; [edits] apply on top of it. */
+    private var workingBytes: ByteArray? = null
+    private var slidesChanged by mutableStateOf(false)
     private var pendingBytes: ByteArray? = null
     private var editingState by mutableStateOf(false)
 
@@ -66,32 +109,64 @@ class SlidesDocViewModel(app: Application, private val file: OpenedFile) : Andro
             try {
                 val bytes = withContext(Dispatchers.IO) { access.readAll(file.readUri, MAX_OFFICE_BYTES) }
                 savedBytes = bytes
+                workingBytes = bytes
                 slides = withContext(Dispatchers.Default) { parse(bytes) }
             } catch (e: Throwable) {
                 errorRes = officeErrorRes(e)
             } finally {
                 loading = false
             }
+            if (editsCopy && errorRes == null && slides.isNotEmpty()) {
+                // Make the PowerPoint copy in the background; the Edit button shows up when it's ready.
+                val shown = slides
+                runCatching {
+                    withContext(Dispatchers.Default) {
+                        val copy = SlidesIO.create(shown)
+                        copy to SlidesIO.read(copy, pptx = true)
+                    }
+                }.onSuccess { (copy, parsed) ->
+                    savedBytes = copy
+                    workingBytes = copy
+                    slides = parsed
+                    baseIsCopy = true
+                }.onFailure {
+                    android.util.Log.w("AllFiles", "Couldn't make a PowerPoint copy", it)
+                    copyFailed = true
+                }
+            }
         }
     }
 
-    private fun parse(bytes: ByteArray): List<SlideModel> = when (file.type.kind) {
-        Kind.PPTX -> SlidesIO.read(bytes, pptx = true)
-        Kind.PPT -> SlidesIO.read(bytes, pptx = false)
+    private fun parse(bytes: ByteArray): List<SlideModel> = when {
+        file.type.kind == Kind.PPTX || baseIsCopy -> SlidesIO.read(bytes, pptx = true)
+        file.type.kind == Kind.PPT -> SlidesIO.read(bytes, pptx = false)
         else -> OdfReader.readSlides(bytes)
     }
 
-    fun key(slide: Int, box: Int) = "$slide:$box"
+    fun boxKey(slide: Int, box: Int) = "b:$slide:$box"
+    fun cellKey(slide: Int, table: Int, row: Int, col: Int) = "c:$slide:$table:$row:$col"
+    fun notesKey(slide: Int) = "n:$slide"
 
     fun textOf(slide: Int, box: Int): String =
-        edits[key(slide, box)] ?: slides[slide].boxes[box].paragraphs.joinToString("\n")
+        edits[boxKey(slide, box)] ?: slides[slide].boxes[box].paragraphs.joinToString("\n")
+
+    fun cellText(slide: Int, table: Int, row: Int, col: Int): String =
+        edits[cellKey(slide, table, row, col)] ?: slides[slide].tables[table].getOrNull(row)?.getOrNull(col) ?: ""
+
+    fun notesOf(slide: Int): String = edits[notesKey(slide)] ?: slides[slide].notes ?: ""
 
     override val canPrintHtml: Boolean get() = !loading && errorRes == null
     override fun printHtml(): String? = if (canPrintHtml) OfficeHtml.slides(file.facts.name, slides) else null
 
-    override val canEdit: Boolean get() = file.type.kind == Kind.PPTX && !loading && errorRes == null
+    override val canEdit: Boolean
+        get() = !loading && errorRes == null && slides.isNotEmpty() && (file.type.kind == Kind.PPTX || baseIsCopy)
     override val isEditing: Boolean get() = editingState
-    override val isDirty: Boolean get() = editingState && edits.isNotEmpty()
+    override val isDirty: Boolean get() = editingState && (edits.isNotEmpty() || slidesChanged)
+
+    override val canOverwrite: Boolean get() = !editsCopy
+
+    override fun copyTarget(name: String, mime: String?): Pair<String, String> =
+        if (editsCopy) (name.substringBeforeLast('.', name) + ".pptx") to PPTX_MIME else name to (mime ?: PPTX_MIME)
 
     override fun startEditing() {
         if (canEdit) editingState = true
@@ -100,17 +175,108 @@ class SlidesDocViewModel(app: Application, private val file: OpenedFile) : Andro
     override fun discardChanges() {
         edits.clear()
         editingState = false
+        beforeAi = null
+        if (!slidesChanged) return
+        slidesChanged = false
+        val bytes = savedBytes ?: return
+        workingBytes = bytes
+        viewModelScope.launch {
+            try { slides = withContext(Dispatchers.Default) { parse(bytes) } } catch (e: Throwable) { errorRes = officeErrorRes(e) }
+        }
+    }
+
+    private data class Changes(val boxes: List<SlidesIO.BoxEdit>, val cells: List<SlidesIO.CellEdit>, val notes: List<SlidesIO.NotesEdit>)
+
+    private fun changes(): Changes {
+        val boxes = ArrayList<SlidesIO.BoxEdit>()
+        val cells = ArrayList<SlidesIO.CellEdit>()
+        val notes = ArrayList<SlidesIO.NotesEdit>()
+        for ((k, v) in edits) {
+            val parts = k.split(':')
+            val n = parts.drop(1).map { it.toIntOrNull() ?: -1 }
+            val slide = slides.getOrNull(n.getOrElse(0) { -1 }) ?: continue
+            when (parts[0]) {
+                "b" -> if (slide.boxes.getOrNull(n[1])?.editable == true) {
+                    boxes.add(SlidesIO.BoxEdit(n[0], SlidesIO.editableIndex(slide, n[1]), v.split('\n')))
+                }
+                "c" -> if (n.size == 4 && slide.tableEditable.getOrNull(n[1]) == true) {
+                    cells.add(SlidesIO.CellEdit(n[0], n[1], n[2], n[3], v))
+                }
+                "n" -> if (slide.notes != null) notes.add(SlidesIO.NotesEdit(n[0], v))
+            }
+        }
+        return Changes(boxes, cells, notes)
     }
 
     override suspend fun serialize(): ByteArray {
-        val original = savedBytes ?: throw IllegalStateException()
-        val list = edits.mapNotNull { (k, v) ->
-            val (s, b) = k.split(':').map { it.toInt() }
-            val slide = slides.getOrNull(s) ?: return@mapNotNull null
-            if (slide.boxes.getOrNull(b)?.editable != true) return@mapNotNull null
-            SlidesIO.BoxEdit(s, SlidesIO.editableIndex(slide, b), v.split('\n'))
+        val base = workingBytes ?: throw IllegalStateException()
+        val c = changes()
+        return withContext(Dispatchers.Default) { SlidesIO.write(base, c.boxes, c.cells, c.notes) }.also { pendingBytes = it }
+    }
+
+    /** What a slide should read back as: non-empty box texts, table cells and notes. */
+    private data class Shown(val boxes: List<String>, val tables: List<List<List<String>>>, val notes: String?)
+
+    private fun shown(m: SlideModel) = Shown(
+        m.boxes.map { box -> box.paragraphs.joinToString("\n") }.filter { it.isNotBlank() },
+        m.tables,
+        m.notes?.trim()?.ifEmpty { null },
+    )
+
+    /** Reads the new file back and checks every slide holds the texts the editor showed. */
+    override suspend fun verify(bytes: ByteArray): Int? {
+        val want = slides.mapIndexed { s, m ->
+            Shown(
+                m.boxes.indices.map { b -> DocxIO.xmlSafe(textOf(s, b)) }.filter { it.isNotBlank() },
+                m.tables.mapIndexed { t, rows ->
+                    rows.mapIndexed { r, row -> row.indices.map { c -> DocxIO.xmlSafe(cellText(s, t, r, c)) } }
+                },
+                if (m.notes != null) DocxIO.xmlSafe(notesOf(s)).trim().ifEmpty { null } else null,
+            )
         }
-        return withContext(Dispatchers.Default) { SlidesIO.write(original, list) }.also { pendingBytes = it }
+        return withContext(Dispatchers.Default) {
+            val back = runCatching { SlidesIO.read(bytes, pptx = true) }.getOrNull() ?: return@withContext R.string.error_save_check_format
+            if (back.map { shown(it) } == want) null else R.string.error_save_check_format
+        }
+    }
+
+    override fun markSaved() {
+        val bytes = pendingBytes ?: return
+        savedBytes = bytes
+        workingBytes = bytes
+        pendingBytes = null
+        slidesChanged = false
+        beforeAi = null
+        viewModelScope.launch {
+            slides = runCatching { withContext(Dispatchers.Default) { parse(bytes) } }.getOrElse { slides }
+            edits.clear()
+        }
+    }
+
+    val canDeleteSlide: Boolean get() = slides.size > 1
+
+    /** Moves, copies, deletes or adds a slide. [onDone] gets false when it couldn't be done. */
+    fun slideOp(index: Int, op: SlidesIO.SlideOp, onDone: (Boolean) -> Unit) {
+        val base = workingBytes ?: return onDone(false)
+        if (busy) return
+        busy = true
+        val c = changes()
+        viewModelScope.launch {
+            val result = runCatching {
+                withContext(Dispatchers.Default) {
+                    SlidesIO.slideOp(base, index, op, c.boxes, c.cells, c.notes)?.let { it to parse(it) }
+                }
+            }.onFailure { android.util.Log.w("AllFiles", "Slide change failed", it) }.getOrNull()
+            if (result != null) {
+                workingBytes = result.first
+                slides = result.second
+                edits.clear()
+                beforeAi = null
+                slidesChanged = true
+            }
+            busy = false
+            onDone(result != null)
+        }
     }
 
     private var beforeAi: Map<String, String>? = null
@@ -120,20 +286,26 @@ class SlidesDocViewModel(app: Application, private val file: OpenedFile) : Andro
         slide.boxes.mapIndexedNotNull { b, box -> if (box.editable) s to b else null }
     }
 
-    override val supportsAi: Boolean get() = canEdit
-    override fun aiPayload() = com.allfiles.app.ai.AiPayload(
-        com.allfiles.app.ai.AiPayload.FORMAT_PARAGRAPHS,
+    override val supportsAi: Boolean get() = canEdit && !busy
+    override fun aiPayload() = AiPayload(
+        AiPayload.FORMAT_PARAGRAPHS,
         paragraphs = editableBoxes().map { (s, b) -> textOf(s, b) },
         keepCount = true,
     )
 
-    override fun applyAi(result: com.allfiles.app.ai.AiPayload): Boolean {
+    override val supportsAiChat: Boolean get() = !loading && errorRes == null && slides.isNotEmpty()
+    override fun aiContext(): AiPayload = AiPayload(
+        AiPayload.FORMAT_PARAGRAPHS,
+        paragraphs = slides.flatMapIndexed { s, slide -> slide.boxes.indices.map { b -> textOf(s, b) } }.filter { it.isNotBlank() },
+    )
+
+    override fun applyAi(result: AiPayload): Boolean {
         val texts = result.paragraphs ?: return false
         val boxes = editableBoxes()
-        if (texts.size != boxes.size) return false
+        if (texts.size != boxes.size || busy) return false
         if (!editingState) startEditing()
         beforeAi = edits.toMap()
-        boxes.forEachIndexed { i, (s, b) -> if (texts[i] != textOf(s, b)) edits[key(s, b)] = texts[i] }
+        boxes.forEachIndexed { i, (s, b) -> if (texts[i] != textOf(s, b)) edits[boxKey(s, b)] = texts[i] }
         return true
     }
 
@@ -142,16 +314,6 @@ class SlidesDocViewModel(app: Application, private val file: OpenedFile) : Andro
         beforeAi = null
         edits.clear()
         edits.putAll(old)
-    }
-
-    override fun markSaved() {
-        val bytes = pendingBytes ?: return
-        savedBytes = bytes
-        pendingBytes = null
-        viewModelScope.launch {
-            slides = runCatching { withContext(Dispatchers.Default) { parse(bytes) } }.getOrElse { slides }
-            edits.clear()
-        }
     }
 
     companion object {
@@ -167,51 +329,154 @@ fun SlidesViewer(file: OpenedFile, onHost: (DocumentHost?) -> Unit) {
         onHost(vm)
         onDispose { onHost(null) }
     }
+    var confirmDelete by remember { mutableStateOf<Int?>(null) }
+    val context = LocalContext.current
+    val onOp: (Int, SlidesIO.SlideOp) -> Unit = { index, op ->
+        vm.slideOp(index, op) { ok -> if (!ok) Toast.makeText(context, R.string.slide_op_failed, Toast.LENGTH_LONG).show() }
+    }
     when {
         vm.loading -> CenteredProgress()
         vm.errorRes != null -> CenteredMessage(vm.errorRes!!)
         vm.slides.isEmpty() -> CenteredMessage(R.string.office_empty)
         else -> LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(12.dp)) {
-            if (file.type.kind != Kind.PPTX) item { ViewOnlyNote(R.string.office_view_only_slides) }
-            else item { ViewOnlyNote(R.string.slides_text_only_note) }
-            items(vm.slides, key = { it.number }) { slide -> SlideCard(vm, slide) }
+            if (vm.editsCopy) item {
+                ViewOnlyNote(
+                    when {
+                        vm.copyFailed -> R.string.office_view_only_slides_copy
+                        vm.isEditing -> R.string.slides_copy_editing
+                        else -> R.string.slides_copy_note
+                    },
+                )
+            }
+            item { ViewOnlyNote(R.string.slides_text_only_note) }
+            itemsIndexed(vm.slides, key = { i, _ -> i }) { i, slide -> SlideCard(vm, i, slide, onOp) { confirmDelete = i } }
+        }
+    }
+    confirmDelete?.let { i ->
+        AlertDialog(
+            onDismissRequest = { confirmDelete = null },
+            text = { Text(stringResource(R.string.slide_delete_confirm, i + 1)) },
+            confirmButton = {
+                TextButton(onClick = { confirmDelete = null; onOp(i, SlidesIO.SlideOp.DELETE) }) { Text(stringResource(R.string.slide_delete)) }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text(stringResource(android.R.string.cancel)) } },
+        )
+    }
+}
+
+@Composable
+private fun SlideCard(
+    vm: SlidesDocViewModel,
+    s: Int,
+    slide: SlideModel,
+    onOp: (Int, SlidesIO.SlideOp) -> Unit,
+    onDelete: () -> Unit,
+) {
+    val editing = vm.isEditing
+    Card(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+        Column(Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    stringResource(R.string.slide_n, s + 1),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.weight(1f),
+                )
+                if (editing) {
+                    val enabled = !vm.busy
+                    IconButton(enabled = enabled && s > 0, onClick = { onOp(s, SlidesIO.SlideOp.MOVE_UP) }) {
+                        Icon(Icons.Filled.ArrowUpward, contentDescription = stringResource(R.string.slide_move_up))
+                    }
+                    IconButton(enabled = enabled && s < vm.slides.size - 1, onClick = { onOp(s, SlidesIO.SlideOp.MOVE_DOWN) }) {
+                        Icon(Icons.Filled.ArrowDownward, contentDescription = stringResource(R.string.slide_move_down))
+                    }
+                    IconButton(enabled = enabled, onClick = { onOp(s, SlidesIO.SlideOp.DUPLICATE) }) {
+                        Icon(Icons.Filled.ContentCopy, contentDescription = stringResource(R.string.slide_duplicate))
+                    }
+                    IconButton(enabled = enabled && vm.canDeleteSlide, onClick = onDelete) {
+                        Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.slide_delete))
+                    }
+                    IconButton(enabled = enabled, onClick = { onOp(s, SlidesIO.SlideOp.ADD_AFTER) }) {
+                        Icon(Icons.Filled.AddBox, contentDescription = stringResource(R.string.slide_add_after))
+                    }
+                }
+            }
+            slide.boxes.forEachIndexed { b, box ->
+                val style = (if (box.isTitle) MaterialTheme.typography.titleLarge else MaterialTheme.typography.bodyLarge)
+                    .copy(textDirection = TextDirection.Content)
+                if (editing && box.editable) {
+                    OutlinedTextField(
+                        value = vm.textOf(s, b),
+                        onValueChange = { vm.edits[vm.boxKey(s, b)] = it },
+                        textStyle = style,
+                        placeholder = { Text(stringResource(if (box.isTitle) R.string.slide_title_hint else R.string.slide_text_hint)) },
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    )
+                } else {
+                    // Empty placeholders ("Click to add title") are only shown while editing.
+                    for (p in box.paragraphs) {
+                        if (box.paragraphs.all { it.isBlank() }) break
+                        Text(
+                            p,
+                            style = style,
+                            fontWeight = if (box.isTitle) FontWeight.SemiBold else null,
+                            // Full width, so Hebrew lines start on the right.
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                        )
+                    }
+                }
+            }
+            slide.tables.forEachIndexed { t, rows ->
+                if (editing && slide.tableEditable.getOrNull(t) == true) CellGrid(vm, s, t, rows) else TableBlock(rows)
+            }
+            slide.pictures.forEach { PictureBlock(it.bytes) }
+            Notes(vm, s, slide, editing)
         }
     }
 }
 
 @Composable
-private fun SlideCard(vm: SlidesDocViewModel, slide: SlideModel) {
-    val s = slide.number - 1
-    Card(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-        Column(Modifier.padding(14.dp)) {
-            Text(
-                stringResource(R.string.slide_n, slide.number),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary,
-            )
-            slide.boxes.forEachIndexed { b, box ->
-                if (vm.isEditing && box.editable) {
-                    OutlinedTextField(
-                        value = vm.textOf(s, b),
-                        onValueChange = { vm.edits[vm.key(s, b)] = it },
-                        textStyle = (if (box.isTitle) MaterialTheme.typography.titleLarge else MaterialTheme.typography.bodyLarge)
-                            .copy(textDirection = TextDirection.Content),
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                    )
-                } else {
-                    for (p in box.paragraphs) {
-                        Text(
-                            p,
-                            style = (if (box.isTitle) MaterialTheme.typography.titleLarge else MaterialTheme.typography.bodyLarge)
-                                .copy(textDirection = TextDirection.Content),
-                            fontWeight = if (box.isTitle) FontWeight.SemiBold else null,
-                            modifier = Modifier.padding(vertical = 2.dp),
+private fun CellGrid(vm: SlidesDocViewModel, s: Int, t: Int, rows: List<List<String>>) {
+    OutlinedCard(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        Column(Modifier.horizontalScroll(rememberScrollState()).padding(4.dp)) {
+            rows.forEachIndexed { r, row ->
+                Row {
+                    for (c in row.indices) {
+                        BasicTextField(
+                            value = vm.cellText(s, t, r, c),
+                            onValueChange = { vm.edits[vm.cellKey(s, t, r, c)] = it },
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface, textDirection = TextDirection.Content),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            modifier = Modifier.width(140.dp).padding(2.dp)
+                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                .padding(6.dp),
                         )
                     }
                 }
             }
-            slide.tables.forEach { TableBlock(it) }
-            slide.pictures.forEach { PictureBlock(it.bytes) }
         }
+    }
+}
+
+@Composable
+private fun Notes(vm: SlidesDocViewModel, s: Int, slide: SlideModel, editing: Boolean) {
+    when {
+        editing && slide.notes != null -> OutlinedTextField(
+            value = vm.notesOf(s),
+            onValueChange = { vm.edits[vm.notesKey(s)] = it },
+            label = { Text(stringResource(R.string.slide_notes)) },
+            textStyle = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content),
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+        )
+        slide.notes != null -> Column(Modifier.padding(top = 8.dp)) {
+            Text(stringResource(R.string.slide_notes), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+            Text(slide.notes, style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Content), modifier = Modifier.fillMaxWidth())
+        }
+        editing && !vm.editsCopy -> Text(
+            stringResource(R.string.slide_no_notes),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 8.dp),
+        )
     }
 }

@@ -518,4 +518,18 @@
     <string name="sheet_name">Sheet name</string>
     <string name="sheet_bad_name">This name can\'t be used: it\'s empty, too long (over 31 letters), already used, or has one of : \\ / ? * [ ]</string>
     <string name="sheet_delete_confirm">Delete the sheet \"%1$s\" and everything on it? You can still leave without saving to keep it.</string>
+    <string name="slides_copy_note">To change this file, tap Edit: AllFiles makes a PowerPoint (.pptx) copy for you to edit. The original stays as it is.</string>
+    <string name="slides_copy_editing">You\'re editing a PowerPoint copy: text, tables and pictures are kept, the design is simpler and speaker notes aren\'t copied. \"Save as copy\" creates the new .pptx file.</string>
+    <string name="office_view_only_slides_copy">View only. This file couldn\'t be turned into an editable PowerPoint copy.</string>
+    <string name="slide_move_up">Move slide up</string>
+    <string name="slide_move_down">Move slide down</string>
+    <string name="slide_duplicate">Duplicate slide</string>
+    <string name="slide_delete">Delete slide</string>
+    <string name="slide_add_after">Add a slide after this one</string>
+    <string name="slide_delete_confirm">Delete slide %1$d? You can still leave without saving to keep it.</string>
+    <string name="slide_op_failed">This slide can\'t be changed this way (it may hold a chart or a video).</string>
+    <string name="slide_title_hint">Title</string>
+    <string name="slide_text_hint">Text</string>
+    <string name="slide_notes">Speaker notes</string>
+    <string name="slide_no_notes">No speaker notes. Notes can be added in PowerPoint.</string>
 </resources>

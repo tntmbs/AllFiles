@@ -95,7 +95,9 @@ class FileTypeDetectorTest {
         // .doc, ODT and RTF are edited as a new Word copy.
         assertTrue(detect("a.doc").canEdit)
         assertTrue(detect("a.rtf").canEdit)
-        assertFalse(detect("a.ppt").canEdit)
+        // .ppt and ODP are edited as a new PowerPoint copy.
+        assertTrue(detect("a.ppt").canEdit)
+        assertTrue(detect("a.odp").canEdit)
         assertFalse(detect("a.pdf").canAiEdit)
         assertTrue(detect("a.pdf").canEdit)
         assertFalse(detect("a.mp3").canPrint)

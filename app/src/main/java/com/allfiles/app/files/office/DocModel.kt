@@ -44,6 +44,10 @@ data class SlideModel(
     val boxes: List<TextBoxModel>,
     val pictures: List<DocBlock.Picture>,
     val tables: List<List<List<String>>> = emptyList(),
+    /** Speaker notes (null when the slide has none). */
+    val notes: String? = null,
+    /** For each table: true when its cell texts can be edited (no merged cells). */
+    val tableEditable: List<Boolean> = emptyList(),
 )
 
 data class TextBoxModel(val paragraphs: List<String>, val isTitle: Boolean = false, val editable: Boolean = false)

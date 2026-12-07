@@ -514,4 +514,18 @@
     <string name="sheet_name">שם הגיליון</string>
     <string name="sheet_bad_name">אי אפשר להשתמש בשם הזה: הוא ריק, ארוך מדי (מעל 31 תווים), כבר בשימוש, או שיש בו אחד מהתווים : \\ / ? * [ ]</string>
     <string name="sheet_delete_confirm">למחוק את הגיליון \"%1$s\" וכל מה שיש בו? עדיין אפשר לצאת בלי לשמור כדי להשאיר אותו.</string>
+    <string name="slides_copy_note">כדי לשנות את הקובץ, הקישו על עריכה: AllFiles יוצר עותק PowerPoint ‏(‎.pptx) לעריכה. הקובץ המקורי נשאר כמו שהוא.</string>
+    <string name="slides_copy_editing">אתם עורכים עותק PowerPoint: הטקסט, הטבלאות והתמונות נשמרים, העיצוב פשוט יותר והערות הדובר לא מועתקות. \"שמירה כעותק\" יוצרת את קובץ ה-‎.pptx החדש.</string>
+    <string name="office_view_only_slides_copy">צפייה בלבד. לא ניתן היה ליצור מהקובץ הזה עותק PowerPoint לעריכה.</string>
+    <string name="slide_move_up">הזזת השקף למעלה</string>
+    <string name="slide_move_down">הזזת השקף למטה</string>
+    <string name="slide_duplicate">שכפול השקף</string>
+    <string name="slide_delete">מחיקת השקף</string>
+    <string name="slide_add_after">הוספת שקף אחרי השקף הזה</string>
+    <string name="slide_delete_confirm">למחוק את שקף %1$d? עדיין אפשר לצאת בלי לשמור כדי להשאיר אותו.</string>
+    <string name="slide_op_failed">אי אפשר לשנות את השקף הזה בדרך הזו (ייתכן שיש בו תרשים או סרטון).</string>
+    <string name="slide_title_hint">כותרת</string>
+    <string name="slide_text_hint">טקסט</string>
+    <string name="slide_notes">הערות דובר</string>
+    <string name="slide_no_notes">אין הערות דובר. אפשר להוסיף הערות ב-PowerPoint.</string>
 </resources>
