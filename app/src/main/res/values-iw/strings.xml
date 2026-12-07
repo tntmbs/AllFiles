@@ -155,7 +155,7 @@
     <string name="error_office_open_failed">AllFiles לא הצליחה לקרוא את המסמך. ייתכן שהוא פגום.</string>
     <string name="office_empty">המסמך ריק.</string>
     <string name="office_view_only_doc">צפייה בלבד. לא ניתן היה ליצור מהקובץ הזה עותק Word לעריכה.</string>
-    <string name="office_view_only_sheet">צפייה בלבד. עריכה זמינה לקובצי ‎.xlsx ו-‎.xls.</string>
+    <string name="office_view_only_sheet">צפייה בלבד. לא ניתן היה ליצור מהקובץ הזה עותק Excel לעריכה.</string>
     <string name="office_view_only_slides">צפייה בלבד. עריכה זמינה לקובצי ‎.pptx.</string>
     <string name="slides_text_only_note">השקפים מוצגים כטקסט, טבלאות ותמונות. הפריסה והעיצוב מופיעים ב-PowerPoint.</string>
     <string name="doc_add_paragraph">הוספת פסקה</string>
@@ -164,7 +164,7 @@
     <string name="format_italic">נטוי</string>
     <string name="format_underline">קו תחתון</string>
     <string name="sheet_truncated">הגיליון גדול: מוצגות רק 5,000 השורות ו-200 העמודות הראשונות.</string>
-    <string name="sheet_edit_hint">הקישו על תא כדי לערוך אותו. הקישו על מספר שורה כדי להוסיף או למחוק שורות.</string>
+    <string name="sheet_edit_hint">הקישו על תא כדי לערוך אותו. הקישו על מספר שורה או על אות של עמודה כדי להוסיף או למחוק שורות ועמודות.</string>
     <string name="sheet_formula_hint">התחילו ב-= עבור נוסחה, למשל ‎=SUM(A1:A5)</string>
     <string name="sheet_bad_formula">הנוסחה הזו אינה תקינה.</string>
     <string name="sheet_row_n">שורה %1$d</string>
@@ -505,4 +505,13 @@
     <string name="doc_add_row">הוספת שורה</string>
     <string name="doc_delete_row">מחיקת שורה</string>
     <string name="doc_word_count">%1$s מילים · %2$s תווים</string>
+    <string name="sheet_copy_note">כדי לשנות את הקובץ, הקישו על עריכה: AllFiles יוצר עותק Excel ‏(‎.xlsx) לעריכה. הקובץ המקורי נשאר כמו שהוא.</string>
+    <string name="sheet_copy_editing">אתם עורכים עותק Excel עם הערכים המוצגים (נוסחאות ועיצוב לא מועתקים). \"שמירה כעותק\" יוצרת את קובץ ה-‎.xlsx החדש.</string>
+    <string name="sheet_default_name">גיליון</string>
+    <string name="sheet_add">הוספת גיליון</string>
+    <string name="sheet_rename">שינוי שם גיליון</string>
+    <string name="sheet_delete">מחיקת גיליון</string>
+    <string name="sheet_name">שם הגיליון</string>
+    <string name="sheet_bad_name">אי אפשר להשתמש בשם הזה: הוא ריק, ארוך מדי (מעל 31 תווים), כבר בשימוש, או שיש בו אחד מהתווים : \\ / ? * [ ]</string>
+    <string name="sheet_delete_confirm">למחוק את הגיליון \"%1$s\" וכל מה שיש בו? עדיין אפשר לצאת בלי לשמור כדי להשאיר אותו.</string>
 </resources>

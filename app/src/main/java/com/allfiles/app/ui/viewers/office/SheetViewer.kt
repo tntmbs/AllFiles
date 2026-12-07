@@ -62,10 +62,21 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.apache.poi.ss.usermodel.Workbook
 
-/** Excel (.xlsx / .xls: view + edit) and OpenDocument (.ods: view) spreadsheets. */
+private const val XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+/**
+ * Excel (.xlsx / .xls) spreadsheets, edited in place, and OpenDocument (.ods) spreadsheets, edited as an
+ * Excel copy (saved with "Save as copy" as a new .xlsx; the original is never written).
+ */
 class SheetDocViewModel(app: Application, private val file: OpenedFile) : AndroidViewModel(app), DocumentHost {
     private val access = app.appContainer.fileAccess
-    private val editable = file.type.kind == Kind.XLSX || file.type.kind == Kind.XLS
+    /** Edited as a new Excel copy. */
+    val editsCopy = file.type.kind == Kind.ODS
+    /** True once the workbook being edited is the Excel copy (not the .ods file). */
+    private var baseIsCopy = false
+    /** The Excel copy couldn't be made: the file can only be viewed. */
+    var copyFailed by mutableStateOf(false)
+        private set
 
     var loading by mutableStateOf(true)
         private set
@@ -75,7 +86,8 @@ class SheetDocViewModel(app: Application, private val file: OpenedFile) : Androi
         private set
     var selected by mutableIntStateOf(0)
 
-    private var workbook: Workbook? = null
+    // State, so the Edit button appears when an .ods file's Excel copy is ready.
+    private var workbook by mutableStateOf<Workbook?>(null)
     private var savedBytes: ByteArray? = null
     private var editingState by mutableStateOf(false)
     private var dirtyState by mutableStateOf(false)
@@ -91,11 +103,25 @@ class SheetDocViewModel(app: Application, private val file: OpenedFile) : Androi
             } finally {
                 loading = false
             }
+            if (editsCopy && errorRes == null && sheets.isNotEmpty()) {
+                // Make the Excel copy in the background; the Edit button shows up when it's ready.
+                val shown = sheets
+                runCatching { withContext(Dispatchers.Default) { SheetIO.fromModel(shown) } }
+                    .onSuccess { copy ->
+                        baseIsCopy = true
+                        savedBytes = copy
+                        runCatching { load(copy) }.onFailure { copyFailed = true; workbook = null }
+                    }
+                    .onFailure {
+                        android.util.Log.w("AllFiles", "Couldn't make an Excel copy", it)
+                        copyFailed = true
+                    }
+            }
         }
     }
 
     private suspend fun load(bytes: ByteArray) {
-        if (file.type.kind == Kind.ODS) {
+        if (file.type.kind == Kind.ODS && !baseIsCopy) {
             sheets = withContext(Dispatchers.Default) { OdfReader.readSheets(bytes) }
             return
         }
@@ -109,9 +135,12 @@ class SheetDocViewModel(app: Application, private val file: OpenedFile) : Androi
         selected = selected.coerceIn(0, (list.size - 1).coerceAtLeast(0))
     }
 
-    private fun refresh(sheetIndex: Int) {
+    /** Recalculates the formulas and shows every sheet again (a change can affect formulas on other sheets). */
+    private fun refresh() {
         val wb = workbook ?: return
-        sheets = sheets.toMutableList().also { it[sheetIndex] = SheetIO.snapshot(wb.getSheetAt(sheetIndex)) }
+        SheetIO.recalc(wb)
+        sheets = (0 until wb.numberOfSheets).map { SheetIO.snapshot(wb.getSheetAt(it)) }
+        selected = selected.coerceIn(0, (sheets.size - 1).coerceAtLeast(0))
         dirtyState = true
     }
 
@@ -125,7 +154,7 @@ class SheetDocViewModel(app: Application, private val file: OpenedFile) : Androi
         val wb = workbook ?: return false
         return try {
             SheetIO.setCell(wb, wb.getSheetAt(selected), row, col, text)
-            refresh(selected)
+            refresh()
             true
         } catch (e: IllegalArgumentException) {
             false
@@ -136,22 +165,73 @@ class SheetDocViewModel(app: Application, private val file: OpenedFile) : Androi
 
     fun insertRow(at: Int) = mutate { SheetIO.insertRow(it, at) }
     fun deleteRow(at: Int) = mutate { SheetIO.deleteRow(it, at) }
+    fun insertColumn(at: Int) = mutate { SheetIO.insertColumn(it, at) }
+    fun deleteColumn(at: Int) = mutate { SheetIO.deleteColumn(it, at) }
 
     private fun mutate(block: (org.apache.poi.ss.usermodel.Sheet) -> Unit): Boolean {
         val wb = workbook ?: return false
         return try {
             block(wb.getSheetAt(selected))
-            refresh(selected)
+            refresh()
             true
         } catch (e: Exception) {
             false
         }
     }
 
+    fun addSheet(baseName: String): Boolean {
+        val wb = workbook ?: return false
+        return runCatching {
+            val i = SheetIO.addSheet(wb, baseName)
+            refresh()
+            selected = i
+        }.isSuccess
+    }
+
+    /** False when Excel doesn't allow the name (or another sheet has it). */
+    fun renameSheet(name: String): Boolean {
+        val wb = workbook ?: return false
+        return try {
+            SheetIO.renameSheet(wb, selected, name)
+            refresh()
+            true
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    fun deleteSheet(): Boolean {
+        val wb = workbook ?: return false
+        return runCatching { SheetIO.deleteSheet(wb, selected).also { if (it) refresh() } }.getOrDefault(false)
+    }
+
+    val canDeleteSheet: Boolean get() = sheets.size > 1
+
     override val canPrintHtml: Boolean get() = !loading && errorRes == null
     override fun printHtml(): String? = if (canPrintHtml) OfficeHtml.sheets(file.facts.name, sheets) else null
 
-    override val canEdit: Boolean get() = editable && !loading && errorRes == null && workbook != null
+    override val canEdit: Boolean get() = !loading && errorRes == null && workbook != null
+
+    override val canOverwrite: Boolean get() = !editsCopy
+
+    override fun copyTarget(name: String, mime: String?): Pair<String, String> =
+        if (editsCopy) (name.substringBeforeLast('.', name) + ".xlsx") to XLSX_MIME else name to (mime ?: XLSX_MIME)
+
+    /** Reads the new file back and checks every sheet shows what the editor showed. */
+    override suspend fun verify(bytes: ByteArray): Int? {
+        val want = sheets
+        return withContext(Dispatchers.Default) {
+            val back = runCatching {
+                SheetIO.open(bytes).use { wb -> (0 until wb.numberOfSheets).map { SheetIO.snapshot(wb.getSheetAt(it)) } }
+            }.getOrNull() ?: return@withContext R.string.error_save_check_format
+            val same = back.size == want.size && back.zip(want).all { (a, b) -> a.name == b.name && trim(a.rows) == trim(b.rows) }
+            if (same) null else R.string.error_save_check_format
+        }
+    }
+
+    /** Empty cells at the end of rows and empty rows at the end don't count. */
+    private fun trim(rows: List<List<String>>): List<List<String>> =
+        rows.map { r -> r.dropLastWhile { it.isEmpty() } }.dropLastWhile { it.isEmpty() }
     override val isEditing: Boolean get() = editingState
     override val isDirty: Boolean get() = dirtyState
 
@@ -185,6 +265,11 @@ class SheetDocViewModel(app: Application, private val file: OpenedFile) : Androi
     private var beforeAi: Pair<ByteArray, Boolean>? = null
 
     override val supportsAi: Boolean get() = canEdit
+    override val supportsAiChat: Boolean get() = !loading && errorRes == null && sheets.isNotEmpty()
+    override fun aiContext(): com.allfiles.app.ai.AiPayload? {
+        val sheet = sheets.getOrNull(selected) ?: return null
+        return com.allfiles.app.ai.AiPayload(com.allfiles.app.ai.AiPayload.FORMAT_TABLE, table = sheet.rows.take(2000))
+    }
     override fun aiPayload(): com.allfiles.app.ai.AiPayload? {
         val sheet = sheets.getOrNull(selected) ?: return null
         if (sheet.truncated) return null
@@ -209,7 +294,7 @@ class SheetDocViewModel(app: Application, private val file: OpenedFile) : Androi
                     if (nv != (oldRow.getOrNull(c) ?: "")) runCatching { SheetIO.setCell(wb, sheet, r, c, nv) }
                 }
             }
-            refresh(selected)
+            refresh()
             true
         } catch (e: Exception) {
             false
@@ -240,6 +325,9 @@ private val NUM_W = 48.dp
 private sealed interface SheetAction {
     data class Cell(val row: Int, val col: Int) : SheetAction
     data class RowMenu(val row: Int) : SheetAction
+    data class ColumnMenu(val col: Int) : SheetAction
+    data object Rename : SheetAction
+    data object DeleteSheet : SheetAction
 }
 
 @Composable
@@ -263,23 +351,42 @@ private fun SheetScreen(vm: SheetDocViewModel, file: OpenedFile, onMessage: (Int
     var action by remember { mutableStateOf<SheetAction?>(null) }
     val sheet = vm.sheets.getOrNull(vm.selected) ?: return
     Column(Modifier.fillMaxSize()) {
-        if (vm.sheets.size > 1) {
+        if (vm.sheets.size > 1 || vm.isEditing) {
             PrimaryScrollableTabRow(selectedTabIndex = vm.selected, edgePadding = 8.dp) {
                 vm.sheets.forEachIndexed { i, s ->
                     Tab(selected = i == vm.selected, onClick = { vm.selected = i }, text = { Text(s.name, maxLines = 1) })
                 }
             }
         }
-        if (file.type.kind == Kind.ODS) Column(Modifier.padding(8.dp)) { ViewOnlyNote(R.string.office_view_only_sheet) }
+        if (vm.editsCopy) Column(Modifier.padding(8.dp)) {
+            ViewOnlyNote(
+                when {
+                    vm.copyFailed -> R.string.office_view_only_sheet
+                    vm.isEditing -> R.string.sheet_copy_editing
+                    else -> R.string.sheet_copy_note
+                },
+            )
+        }
         if (sheet.truncated) Column(Modifier.padding(8.dp)) { ViewOnlyNote(R.string.sheet_truncated) }
         if (vm.isEditing) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                val newName = stringResource(R.string.sheet_default_name)
+                TextButton(onClick = { if (!vm.addSheet(newName)) onMessage(R.string.error_generic) }) { Text(stringResource(R.string.sheet_add)) }
+                TextButton(onClick = { action = SheetAction.Rename }) { Text(stringResource(R.string.sheet_rename)) }
+                TextButton(enabled = vm.canDeleteSheet, onClick = { action = SheetAction.DeleteSheet }) { Text(stringResource(R.string.sheet_delete)) }
+            }
             Text(
                 stringResource(R.string.sheet_edit_hint),
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
             )
         }
-        Grid(sheet, vm.isEditing, onCell = { r, c -> action = SheetAction.Cell(r, c) }, onRow = { action = SheetAction.RowMenu(it) })
+        Grid(
+            sheet, vm.isEditing,
+            onCell = { r, c -> action = SheetAction.Cell(r, c) },
+            onRow = { action = SheetAction.RowMenu(it) },
+            onColumn = { action = SheetAction.ColumnMenu(it) },
+        )
     }
 
     when (val a = action) {
@@ -322,12 +429,62 @@ private fun SheetScreen(vm: SheetDocViewModel, file: OpenedFile, onMessage: (Int
             },
             confirmButton = { TextButton(onClick = { action = null }) { Text(stringResource(R.string.action_cancel)) } },
         )
+        is SheetAction.ColumnMenu -> AlertDialog(
+            onDismissRequest = { action = null },
+            title = { Text(stringResource(R.string.csv_column) + " " + SheetIO.columnName(a.col)) },
+            text = {
+                Column {
+                    DropdownMenuItem(text = { Text(stringResource(R.string.csv_insert_column_before)) }, onClick = {
+                        if (!vm.insertColumn(a.col)) onMessage(R.string.error_generic); action = null
+                    })
+                    DropdownMenuItem(text = { Text(stringResource(R.string.csv_insert_column_after)) }, onClick = {
+                        if (!vm.insertColumn(a.col + 1)) onMessage(R.string.error_generic); action = null
+                    })
+                    DropdownMenuItem(text = { Text(stringResource(R.string.csv_delete_column)) }, onClick = {
+                        if (!vm.deleteColumn(a.col)) onMessage(R.string.error_generic); action = null
+                    })
+                }
+            },
+            confirmButton = { TextButton(onClick = { action = null }) { Text(stringResource(R.string.action_cancel)) } },
+        )
+        SheetAction.Rename -> {
+            var name by remember { mutableStateOf(sheet.name) }
+            AlertDialog(
+                onDismissRequest = { action = null },
+                title = { Text(stringResource(R.string.sheet_rename)) },
+                text = {
+                    OutlinedTextField(
+                        value = name, onValueChange = { name = it }, singleLine = true,
+                        label = { Text(stringResource(R.string.sheet_name)) },
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Content),
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = { if (vm.renameSheet(name)) action = null else onMessage(R.string.sheet_bad_name) }) {
+                        Text(stringResource(R.string.action_ok))
+                    }
+                },
+                dismissButton = { TextButton(onClick = { action = null }) { Text(stringResource(R.string.action_cancel)) } },
+            )
+        }
+        SheetAction.DeleteSheet -> AlertDialog(
+            onDismissRequest = { action = null },
+            title = { Text(stringResource(R.string.sheet_delete)) },
+            text = { Text(stringResource(R.string.sheet_delete_confirm, sheet.name)) },
+            confirmButton = {
+                TextButton(onClick = { if (!vm.deleteSheet()) onMessage(R.string.error_generic); action = null }) {
+                    Text(stringResource(R.string.sheet_delete))
+                }
+            },
+            dismissButton = { TextButton(onClick = { action = null }) { Text(stringResource(R.string.action_cancel)) } },
+        )
         null -> {}
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Grid(sheet: SheetModel, editing: Boolean, onCell: (Int, Int) -> Unit, onRow: (Int) -> Unit) {
+private fun Grid(sheet: SheetModel, editing: Boolean, onCell: (Int, Int) -> Unit, onRow: (Int) -> Unit, onColumn: (Int) -> Unit) {
     val h = rememberScrollState()
     // While editing, show one spare row and column so new data can be typed past the end.
     val cols = (sheet.columnCount + if (editing) 1 else 0).coerceAtLeast(1)
@@ -337,7 +494,11 @@ private fun Grid(sheet: SheetModel, editing: Boolean, onCell: (Int, Int) -> Unit
             Box(Modifier.width(NUM_W).height(32.dp))
             Row(Modifier.horizontalScroll(h)) {
                 for (c in 0 until cols) {
-                    Box(Modifier.width(COL_W).height(32.dp).border(0.5.dp, MaterialTheme.colorScheme.outlineVariant), contentAlignment = Alignment.Center) {
+                    Box(
+                        Modifier.width(COL_W).height(32.dp).border(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
+                            .combinedClickable(onClick = { if (editing) onColumn(c) }),
+                        contentAlignment = Alignment.Center,
+                    ) {
                         Text(SheetIO.columnName(c), style = MaterialTheme.typography.labelMedium)
                     }
                 }

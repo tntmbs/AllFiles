@@ -31,7 +31,7 @@ enum class Kind(
     DOC(Group.OFFICE, editable = true, aiEditable = true, printable = true),
     PPT(Group.OFFICE, printable = true),
     ODT(Group.OFFICE, editable = true, aiEditable = true, printable = true),
-    ODS(Group.OFFICE, printable = true),
+    ODS(Group.OFFICE, editable = true, aiEditable = true, printable = true),
     ODP(Group.OFFICE, printable = true),
     RTF(Group.OFFICE, editable = true, aiEditable = true, printable = true),
 

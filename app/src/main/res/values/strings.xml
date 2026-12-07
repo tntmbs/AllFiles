@@ -159,7 +159,7 @@
     <string name="error_office_open_failed">AllFiles couldn\'t read this document. It may be damaged.</string>
     <string name="office_empty">This document is empty.</string>
     <string name="office_view_only_doc">View only. This file couldn\'t be turned into an editable Word copy.</string>
-    <string name="office_view_only_sheet">View only. Editing is available for .xlsx and .xls files.</string>
+    <string name="office_view_only_sheet">View only. This file couldn\'t be turned into an editable Excel copy.</string>
     <string name="office_view_only_slides">View only. Editing is available for .pptx files.</string>
     <string name="slides_text_only_note">Slides are shown as text, tables and pictures. Layout and design appear in PowerPoint.</string>
     <string name="doc_add_paragraph">Add paragraph</string>
@@ -168,7 +168,7 @@
     <string name="format_italic">Italic</string>
     <string name="format_underline">Underline</string>
     <string name="sheet_truncated">This sheet is large: only the first 5,000 rows and 200 columns are shown.</string>
-    <string name="sheet_edit_hint">Tap a cell to edit it. Tap a row number to add or delete rows.</string>
+    <string name="sheet_edit_hint">Tap a cell to edit it. Tap a row number or a column letter to add or delete rows and columns.</string>
     <string name="sheet_formula_hint">Start with = for a formula, e.g. =SUM(A1:A5)</string>
     <string name="sheet_bad_formula">That formula isn\'t valid.</string>
     <string name="sheet_row_n">Row %1$d</string>
@@ -509,4 +509,13 @@
     <string name="doc_add_row">Add row</string>
     <string name="doc_delete_row">Delete row</string>
     <string name="doc_word_count">%1$s words · %2$s characters</string>
+    <string name="sheet_copy_note">To change this file, tap Edit: AllFiles makes an Excel (.xlsx) copy for you to edit. The original stays as it is.</string>
+    <string name="sheet_copy_editing">You\'re editing an Excel copy with the values shown (formulas and formatting aren\'t copied). \"Save as copy\" creates the new .xlsx file.</string>
+    <string name="sheet_default_name">Sheet</string>
+    <string name="sheet_add">Add sheet</string>
+    <string name="sheet_rename">Rename sheet</string>
+    <string name="sheet_delete">Delete sheet</string>
+    <string name="sheet_name">Sheet name</string>
+    <string name="sheet_bad_name">This name can\'t be used: it\'s empty, too long (over 31 letters), already used, or has one of : \\ / ? * [ ]</string>
+    <string name="sheet_delete_confirm">Delete the sheet \"%1$s\" and everything on it? You can still leave without saving to keep it.</string>
 </resources>

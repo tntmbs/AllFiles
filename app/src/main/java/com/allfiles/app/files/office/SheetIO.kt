@@ -109,6 +109,103 @@ object SheetIO {
         if (at < last) sheet.shiftRows(at + 1, last, -1, true, false)
     }
 
+    /**
+     * Recalculates every formula, so cells that depend on an edited cell show the new result. A formula POI
+     * can't work out (an unknown function, a link to another file) keeps the result Excel saved.
+     * Stops after [MAX_RECALC] formulas; Excel recalculates everything on open anyway.
+     */
+    fun recalc(wb: Workbook) {
+        val evaluator = runCatching { wb.creationHelper.createFormulaEvaluator() }.getOrNull() ?: return
+        runCatching { evaluator.clearAllCachedResultValues() }
+        var n = 0
+        for (s in 0 until wb.numberOfSheets) {
+            for (row in wb.getSheetAt(s)) for (cell in row) {
+                if (cell.cellType != CellType.FORMULA) continue
+                if (++n > MAX_RECALC) return
+                runCatching { evaluator.evaluateFormulaCell(cell) }
+            }
+        }
+    }
+
+    private const val MAX_RECALC = 20_000
+
+    /** Index of the last used column of [sheet] (-1 when empty). */
+    fun lastColumn(sheet: Sheet): Int {
+        var last = -1
+        for (row in sheet) last = maxOf(last, row.lastCellNum.toInt() - 1)
+        return last
+    }
+
+    /** Inserts an empty column at [at]; cells to its right (and formulas pointing at them) move one step. */
+    fun insertColumn(sheet: Sheet, at: Int) {
+        val last = lastColumn(sheet)
+        if (at <= last) sheet.shiftColumns(at, last, 1)
+    }
+
+    /** Deletes column [at]; cells to its right move one step back. */
+    fun deleteColumn(sheet: Sheet, at: Int) {
+        for (row in sheet) row.getCell(at)?.let { row.removeCell(it) }
+        val last = lastColumn(sheet)
+        if (at < last) sheet.shiftColumns(at + 1, last, -1)
+    }
+
+    /** Adds an empty sheet at the end with a free name like "Sheet 2". Returns its index. */
+    fun addSheet(wb: Workbook, baseName: String): Int {
+        var i = wb.numberOfSheets + 1
+        var name = "$baseName $i"
+        while (wb.getSheet(name) != null) name = "$baseName ${++i}"
+        wb.createSheet(name)
+        return wb.numberOfSheets - 1
+    }
+
+    /** Renames a sheet. Throws [IllegalArgumentException] for a name Excel doesn't allow or one already used. */
+    fun renameSheet(wb: Workbook, index: Int, name: String) {
+        val n = name.trim()
+        org.apache.poi.ss.util.WorkbookUtil.validateSheetName(n)
+        val other = wb.getSheetIndex(n)
+        if (other >= 0 && other != index) throw IllegalArgumentException("name in use")
+        wb.setSheetName(index, n)
+    }
+
+    /** Deletes a sheet; a workbook keeps at least one. */
+    fun deleteSheet(wb: Workbook, index: Int): Boolean {
+        if (wb.numberOfSheets <= 1) return false
+        wb.removeSheetAt(index)
+        return true
+    }
+
+    private val PLAIN_NUMBER = Regex("-?(0|[1-9]\\d{0,14})(\\.\\d*[1-9])?")
+
+    /**
+     * A new .xlsx from shown values (used to edit OpenDocument sheets as an Excel copy). Plain numbers become
+     * numbers; everything else ("007", "1,5", "1.50") stays text, so it looks exactly as it did.
+     */
+    fun fromModel(sheets: List<SheetModel>): ByteArray = org.apache.poi.xssf.usermodel.XSSFWorkbook().use { wb ->
+        val used = HashSet<String>()
+        for ((i, s) in sheets.withIndex()) {
+            var name = runCatching { org.apache.poi.ss.util.WorkbookUtil.createSafeSheetName(s.name.ifBlank { "Sheet${i + 1}" }) }.getOrDefault("Sheet${i + 1}")
+            var k = 2
+            val base = name.take(28)
+            while (!used.add(name.lowercase())) name = "$base ${k++}"
+            val sheet = wb.createSheet(name)
+            s.rows.forEachIndexed { r, row ->
+                if (row.isEmpty()) return@forEachIndexed
+                val xr = sheet.createRow(r)
+                row.forEachIndexed { c, v ->
+                    if (v.isEmpty()) return@forEachIndexed
+                    val cell = xr.createCell(c)
+                    // Up to 11 digits: Excel shows longer numbers rounded or in E-notation.
+                    val isNumber = PLAIN_NUMBER.matches(v) && v != "-0" && v.count { it.isDigit() } <= 11
+                    if (isNumber) cell.setCellValue(v.toDouble()) else cell.setCellValue(v)
+                }
+            }
+        }
+        if (wb.numberOfSheets == 0) wb.createSheet("Sheet1")
+        val out = ByteArrayOutputStream()
+        wb.write(out)
+        out.toByteArray()
+    }
+
     /** A snapshot of one sheet for display, capped at [MAX_ROWS] x [MAX_COLUMNS]. */
     fun snapshot(sheet: Sheet): SheetModel {
         val lastRow = sheet.lastRowNum.coerceAtLeast(-1)
