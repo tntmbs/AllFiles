@@ -60,6 +60,13 @@ interface RecentDao {
     @Query("SELECT * FROM recents WHERE original_uri = :originalUri AND name = :name LIMIT 1")
     suspend fun findByOriginal(originalUri: String, name: String): RecentFile?
 
+    /** Other recents that may be the same file reached another way (checked byte by byte before merging). */
+    @Query("SELECT * FROM recents WHERE size = :size AND id != :exceptId")
+    suspend fun findSameSize(size: Long, exceptId: Long): List<RecentFile>
+
+    @Query("UPDATE recents SET name = :name WHERE id = :id")
+    suspend fun rename(id: Long, name: String)
+
     @Upsert
     suspend fun upsert(recent: RecentFile): Long
 

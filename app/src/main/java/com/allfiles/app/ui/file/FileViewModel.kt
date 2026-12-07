@@ -103,7 +103,8 @@ class FileViewModel(app: Application, private val recentId: Long, private val mo
             throw ReopenException()
         }
         val uri = recent.uri.toUri()
-        val facts = access.facts(uri)
+        // A stored copy keeps the name it was saved under; the recent may have a better one (see dropDuplicatesOf).
+        val facts = access.facts(uri).let { if (recent.copyPath != null && recent.name.isNotBlank()) it.copy(name = recent.name) else it }
         val header = access.readHeader(uri)
         val type = FileTypeDetector.detect(facts.name, facts.mimeType ?: recent.mimeType, header)
         recents.touch(recent.id)

@@ -64,7 +64,7 @@ class RecentsRepository(
             modifiedAt = facts.modifiedAt,
             lastOpened = System.currentTimeMillis(),
         )
-        upsertReturningId(recent)
+        upsertReturningId(recent).also { dropDuplicatesOf(it) }
     }
 
     private fun takePersistablePermission(uri: Uri) {
@@ -116,6 +116,7 @@ class RecentsRepository(
             )
             recentId = upsertReturningId(recent)
             enforceCopyCap(keep = copy)
+            dropDuplicatesOf(recentId)
         } else {
             recentId = addIncomingNoCopy(uri, facts.name, facts.mimeType, type, facts.size, facts.modifiedAt, existing, writable)
         }
@@ -169,6 +170,34 @@ class RecentsRepository(
                 copyPath = file.absolutePath,
             ),
         )
+    }
+
+    /**
+     * The same file opened two ways (picked in the app, and later sent from WhatsApp or "Open with") used to show up
+     * twice, sometimes under two names (WhatsApp renames files to e.g. DOC-20241203-WA0012.pptx). Older recents with
+     * exactly the same bytes are removed, whatever their name; the newest one stays and keeps the better name.
+     * Files that differ in any byte (for example an edited copy) are never merged. Never fails the open.
+     */
+    private suspend fun dropDuplicatesOf(keepId: Long) {
+        try {
+            val keep = dao.get(keepId) ?: return
+            // A file we can only read this session must not replace one that keeps working later.
+            if (keep.source == RecentSource.INCOMING_NO_COPY || keep.size <= 0 || keep.size > MAX_COPY_BYTES) return
+            var name = keep.name
+            for (other in dao.findSameSize(keep.size, keepId)) {
+                val same = runCatching {
+                    access.open(keep.uri.toUri()).use { a -> access.open(other.uri.toUri()).use { b -> sameBytes(a, b) } }
+                }.getOrDefault(false)
+                if (same) {
+                    name = betterName(name, other.name)
+                    remove(other)
+                }
+            }
+            if (name != keep.name) dao.rename(keepId, name)
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            android.util.Log.w("AllFiles", "Couldn't check recents for duplicates", e)
+        }
     }
 
     private suspend fun upsertReturningId(recent: RecentFile): Long {

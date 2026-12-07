@@ -1,6 +1,13 @@
 package com.allfiles.app.ui.auth
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -93,8 +100,23 @@ fun AuthScreen(onDone: () -> Unit, showSkip: Boolean = true) {
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Spacer(Modifier.height(24.dp))
-            Icon(painterResource(R.drawable.ic_launcher_foreground), null, Modifier.size(96.dp), tint = MaterialTheme.colorScheme.primary)
-            Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineMedium)
+            // Same purple-to-coral gradient as the home screen header.
+            Box(
+                Modifier
+                    .size(104.dp)
+                    .clip(RoundedCornerShape(32.dp))
+                    .background(Brush.linearGradient(listOf(Color(0xFF4F3FD0), Color(0xFF8A4BD8), Color(0xFFFF6B4A)))),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(painterResource(R.drawable.ic_launcher_foreground), null, Modifier.size(104.dp), tint = Color.White)
+            }
+            Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+            Text(
+                stringResource(R.string.home_subtitle),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
 
             if (acc != null && !acc.verified) {
                 // Signed in but the e-mail address isn't confirmed yet.

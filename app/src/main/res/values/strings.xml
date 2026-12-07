@@ -366,5 +366,7 @@
     <string name="cat_slides">Slides</string>
     <string name="cat_images">Images</string>
     <string name="cat_media">Audio &amp; video</string>
-    <string name="error_pdf_password">This PDF is protected with a password. AllFiles can\'t open password-protected PDFs yet.</string>
+    <string name="error_pdf_password">This PDF is protected with a password. Go back and open it again, then type the password when asked.</string>
+    <string name="pdf_slow_note">Still loading? You can open it in the simple viewer instead.</string>
+    <string name="pdf_open_simple">Simple viewer</string>
 </resources>

@@ -167,19 +167,18 @@ fun FileScreen(
                     }
                 },
                 title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    // The file name gets the full width; the coloured type icon sits small next to the type name.
+                    Column {
+                        Text(
+                            file?.facts?.name ?: "",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.titleMedium.copy(textDirection = TextDirection.Content),
+                        )
                         if (file != null) {
-                            KindTile(file.type.kind, size = 34.dp)
-                            Spacer(Modifier.width(12.dp))
-                        }
-                        Column {
-                            Text(
-                                file?.facts?.name ?: "",
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.titleMedium.copy(textDirection = TextDirection.Content),
-                            )
-                            if (file != null) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                KindTile(file.type.kind, size = 18.dp)
+                                Spacer(Modifier.width(6.dp))
                                 Text(
                                     kindLabel(context, file.type.kind),
                                     maxLines = 1,

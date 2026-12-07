@@ -3,12 +3,21 @@
 package com.allfiles.app.ui.viewers.pdf
 
 import android.app.Application
+import android.content.Context
 import android.os.Build
+import android.os.Bundle
+import android.view.View
+import android.view.ViewGroup
+import android.view.autofill.AutofillManager
+import androidx.fragment.app.DialogFragment
+import androidx.fragment.app.Fragment
+import androidx.fragment.app.FragmentManager
 import android.os.ParcelFileDescriptor
 import android.os.ext.SdkExtensions
 import android.util.Log
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -19,6 +28,7 @@ import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -65,13 +75,69 @@ interface PdfCallbacks {
     fun onEditsFailed(error: Throwable)
 }
 
+/**
+ * The library's "This file is protected" box is a password field, so Google's password manager took it for the
+ * AllFiles sign-in: it offered the account password there and, worse, afterwards offered to REPLACE the saved
+ * account password with the PDF's password. Newer Android asks password managers about password-looking fields
+ * even when they are marked as not important, so besides marking the dialog we end the password manager's session
+ * when the box appears (closes its pop-up) and when it closes (so no "update password" offer follows).
+ */
+private fun Fragment.keepPasswordManagersOutOfDialogs() {
+    childFragmentManager.registerFragmentLifecycleCallbacks(
+        object : FragmentManager.FragmentLifecycleCallbacks() {
+            override fun onFragmentStarted(fm: FragmentManager, f: Fragment) {
+                val decor = (f as? DialogFragment)?.dialog?.window?.decorView ?: return
+                markNotForAutofill(decor)
+                cancelAutofill(decor)
+                // The request comes once the field gets focus, just after this; end it again then.
+                decor.postDelayed({ cancelAutofill(decor) }, 300)
+                decor.postDelayed({ cancelAutofill(decor) }, 900)
+            }
+
+            // Paused comes just before the dialog is hidden, which is when a save offer would be made.
+            override fun onFragmentPaused(fm: FragmentManager, f: Fragment) {
+                if (f is DialogFragment) context?.let { cancelAutofill(it) }
+            }
+
+            override fun onFragmentStopped(fm: FragmentManager, f: Fragment) {
+                if (f is DialogFragment) context?.let { cancelAutofill(it) }
+            }
+        },
+        false,
+    )
+}
+
+private fun cancelAutofill(view: View) = cancelAutofill(view.context)
+
+private fun cancelAutofill(context: Context) {
+    runCatching { context.getSystemService(AutofillManager::class.java)?.cancel() }
+}
+
+private fun markNotForAutofill(view: View) {
+    view.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+    if (view is ViewGroup) for (i in 0 until view.childCount) markNotForAutofill(view.getChildAt(i))
+}
+
 /** View-only PDF fragment (phones without annotation support). */
 class PlainPdfFragment : PdfViewerFragment() {
     var callbacks: PdfCallbacks? = null
 
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        keepPasswordManagersOutOfDialogs()
+    }
+
     override fun onLoadDocumentSuccess(document: androidx.pdf.PdfDocument) {
         super.onLoadDocumentSuccess(document)
+        // The library shows its own floating edit button once the file loads; the app has its own pen button.
+        runCatching { isToolboxVisible = false }
         callbacks?.onLoaded()
+    }
+
+    // The library brings its floating button back whenever the page leaves immersive mode (after a scroll or tap).
+    // It sat under the app's search button and opened drawing behind the app's back, so keep it hidden.
+    override fun onRequestImmersiveMode(enterImmersive: Boolean) {
+        runCatching { isToolboxVisible = false }
     }
 
     override fun onLoadDocumentError(error: Throwable) {
@@ -84,9 +150,22 @@ class PlainPdfFragment : PdfViewerFragment() {
 class EditPdfFragment : EditablePdfViewerFragment() {
     var callbacks: PdfCallbacks? = null
 
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        keepPasswordManagersOutOfDialogs()
+    }
+
     override fun onLoadDocumentSuccess(document: androidx.pdf.PdfDocument) {
         super.onLoadDocumentSuccess(document)
+        // The library shows its own floating edit button once the file loads; the app has its own pen button.
+        runCatching { isToolboxVisible = false }
         callbacks?.onLoaded()
+    }
+
+    // The library brings its floating button back whenever the page leaves immersive mode (after a scroll or tap).
+    // It sat under the app's search button and opened drawing behind the app's back, so keep it hidden.
+    override fun onRequestImmersiveMode(enterImmersive: Boolean) {
+        runCatching { isToolboxVisible = false }
     }
 
     override fun onLoadDocumentError(error: Throwable) {
@@ -110,9 +189,11 @@ class PdfDocViewModel(app: Application, val file: OpenedFile) : AndroidViewModel
 
     var loaded by mutableStateOf(false)
         private set
-    /** True when the androidx.pdf viewer failed (or is too slow) on this phone: show the built-in renderer instead. */
+    /** True when the androidx.pdf viewer failed on this phone (or the user chose it): show the built-in renderer. */
     var useFallback by mutableStateOf(false)
         private set
+    /** True when the viewer is taking long; offers the simple viewer (it may also just be waiting for a password). */
+    var slow by mutableStateOf(false)
 
     /** Changing this creates a fresh fragment (used to throw away drafts and to show the saved file). */
     var fragmentKey by mutableIntStateOf(0)
@@ -232,12 +313,14 @@ fun PdfViewer(file: OpenedFile, onHost: (DocumentHost?) -> Unit) {
     }
     LaunchedEffect(vm) { vm.watchDirty() }
 
-    // If the androidx.pdf viewer hasn't shown the file after a while, it is probably stuck on this phone.
+    // If the viewer hasn't shown the file after a while it may be stuck on this phone, or it may be waiting for a
+    // password. Don't switch on our own (that would hide the password box): offer the simple viewer instead.
     LaunchedEffect(vm, vm.fragmentKey) {
+        vm.slow = false
         delay(8_000)
         if (!vm.loaded && !vm.useFallback) {
-            Log.w("AllFiles-PDF", "androidx.pdf didn't load in time; using the built-in viewer")
-            vm.switchToFallback()
+            Log.w("AllFiles-PDF", "androidx.pdf is slow to load; offering the built-in viewer")
+            vm.slow = true
         }
     }
     if (vm.useFallback) {
@@ -273,6 +356,23 @@ fun PdfViewer(file: OpenedFile, onHost: (DocumentHost?) -> Unit) {
                             f.isToolboxVisible = false
                             if (f.documentUri == null) f.documentUri = file.readUri
                         }
+                    }
+                }
+            }
+            if (vm.slow && !vm.loaded) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    shape = MaterialTheme.shapes.large,
+                    shadowElevation = 4.dp,
+                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(16.dp),
+                ) {
+                    Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            stringResource(R.string.pdf_slow_note),
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = { vm.switchToFallback() }) { Text(stringResource(R.string.pdf_open_simple)) }
                     }
                 }
             }
