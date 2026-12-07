@@ -28,12 +28,12 @@ enum class Kind(
 
     // D. Old Office / OpenDocument / RTF
     XLS(Group.OFFICE, editable = true, aiEditable = true, printable = true),
-    DOC(Group.OFFICE, printable = true),
+    DOC(Group.OFFICE, editable = true, aiEditable = true, printable = true),
     PPT(Group.OFFICE, printable = true),
-    ODT(Group.OFFICE, printable = true),
+    ODT(Group.OFFICE, editable = true, aiEditable = true, printable = true),
     ODS(Group.OFFICE, printable = true),
     ODP(Group.OFFICE, printable = true),
-    RTF(Group.OFFICE, printable = true),
+    RTF(Group.OFFICE, editable = true, aiEditable = true, printable = true),
 
     // E. PDF
     PDF(Group.PDF, editable = true, printable = true),

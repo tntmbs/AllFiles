@@ -92,7 +92,10 @@ class FileTypeDetectorTest {
 
     @Test fun capabilitiesFollowSpec() {
         assertTrue(detect("a.docx").canAiEdit)
-        assertFalse(detect("a.doc").canEdit)
+        // .doc, ODT and RTF are edited as a new Word copy.
+        assertTrue(detect("a.doc").canEdit)
+        assertTrue(detect("a.rtf").canEdit)
+        assertFalse(detect("a.ppt").canEdit)
         assertFalse(detect("a.pdf").canAiEdit)
         assertTrue(detect("a.pdf").canEdit)
         assertFalse(detect("a.mp3").canPrint)

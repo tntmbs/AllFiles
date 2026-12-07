@@ -158,7 +158,7 @@
     <string name="error_office_old_format">This is a very old Office format that AllFiles can\'t read. Try \"Open with\".</string>
     <string name="error_office_open_failed">AllFiles couldn\'t read this document. It may be damaged.</string>
     <string name="office_empty">This document is empty.</string>
-    <string name="office_view_only_doc">View only. Editing is available for .docx files.</string>
+    <string name="office_view_only_doc">View only. This file couldn\'t be turned into an editable Word copy.</string>
     <string name="office_view_only_sheet">View only. Editing is available for .xlsx and .xls files.</string>
     <string name="office_view_only_slides">View only. Editing is available for .pptx files.</string>
     <string name="slides_text_only_note">Slides are shown as text, tables and pictures. Layout and design appear in PowerPoint.</string>
@@ -494,4 +494,19 @@
     <string name="ai_chat_done_body">The AI answered about %1$s. Tap to see it.</string>
     <string name="ai_chip_summary">Summarize this file</string>
     <string name="ai_chip_explain">What\'s in this file?</string>
+    <string name="office_word_copy_note">To change this file, tap Edit: AllFiles makes a Word (.docx) copy for you to edit. The original stays as it is.</string>
+    <string name="office_word_copy_editing">You\'re editing a Word copy. Some formatting (fonts, colors, layout) may be simpler than in the original. \"Save as copy\" creates the new .docx file.</string>
+    <string name="doc_style">Paragraph style</string>
+    <string name="doc_style_body">Body text</string>
+    <string name="doc_style_heading">Heading %1$d</string>
+    <string name="doc_find_replace">Find and replace</string>
+    <string name="doc_find">Find</string>
+    <string name="doc_replace_with">Replace with</string>
+    <string name="doc_match_case">Match case</string>
+    <string name="doc_replace_all">Replace all</string>
+    <string name="doc_replaced_count">Replaced: %1$d</string>
+    <string name="doc_not_found">Not found</string>
+    <string name="doc_add_row">Add row</string>
+    <string name="doc_delete_row">Delete row</string>
+    <string name="doc_word_count">%1$s words · %2$s characters</string>
 </resources>

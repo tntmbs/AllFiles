@@ -154,7 +154,7 @@
     <string name="error_office_old_format">זה פורמט Office ישן מאוד ש-AllFiles לא יודעת לקרוא. נסו \"פתיחה באמצעות\".</string>
     <string name="error_office_open_failed">AllFiles לא הצליחה לקרוא את המסמך. ייתכן שהוא פגום.</string>
     <string name="office_empty">המסמך ריק.</string>
-    <string name="office_view_only_doc">צפייה בלבד. עריכה זמינה לקובצי ‎.docx.</string>
+    <string name="office_view_only_doc">צפייה בלבד. לא ניתן היה ליצור מהקובץ הזה עותק Word לעריכה.</string>
     <string name="office_view_only_sheet">צפייה בלבד. עריכה זמינה לקובצי ‎.xlsx ו-‎.xls.</string>
     <string name="office_view_only_slides">צפייה בלבד. עריכה זמינה לקובצי ‎.pptx.</string>
     <string name="slides_text_only_note">השקפים מוצגים כטקסט, טבלאות ותמונות. הפריסה והעיצוב מופיעים ב-PowerPoint.</string>
@@ -490,4 +490,19 @@
     <string name="ai_chat_done_body">ה-AI ענה לגבי %1$s. הקישו לצפייה.</string>
     <string name="ai_chip_summary">סכם את הקובץ</string>
     <string name="ai_chip_explain">מה יש בקובץ הזה?</string>
+    <string name="office_word_copy_note">כדי לשנות את הקובץ, הקישו על עריכה: AllFiles יוצר עותק Word ‏(‎.docx) לעריכה. הקובץ המקורי נשאר כמו שהוא.</string>
+    <string name="office_word_copy_editing">אתם עורכים עותק Word. חלק מהעיצוב (גופנים, צבעים, פריסה) עשוי להיות פשוט יותר מבמקור. \"שמירה כעותק\" יוצרת את קובץ ה-‎.docx החדש.</string>
+    <string name="doc_style">סגנון פסקה</string>
+    <string name="doc_style_body">טקסט רגיל</string>
+    <string name="doc_style_heading">כותרת %1$d</string>
+    <string name="doc_find_replace">חיפוש והחלפה</string>
+    <string name="doc_find">חיפוש</string>
+    <string name="doc_replace_with">החלפה ב-</string>
+    <string name="doc_match_case">הבחנה בין אותיות גדולות לקטנות</string>
+    <string name="doc_replace_all">החלפת הכול</string>
+    <string name="doc_replaced_count">הוחלפו: %1$d</string>
+    <string name="doc_not_found">לא נמצא</string>
+    <string name="doc_add_row">הוספת שורה</string>
+    <string name="doc_delete_row">מחיקת שורה</string>
+    <string name="doc_word_count">%1$s מילים · %2$s תווים</string>
 </resources>

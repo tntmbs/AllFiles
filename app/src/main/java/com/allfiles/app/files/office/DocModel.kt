@@ -28,7 +28,8 @@ sealed interface DocBlock {
         val text: String get() = runs.joinToString("") { it.text }
     }
 
-    data class Table(val rows: List<List<String>>) : DocBlock
+    /** [editIndex]: the table's index among the DOCX body tables when its cell texts can be edited, else null. */
+    data class Table(val rows: List<List<String>>, val editIndex: Int? = null) : DocBlock
 
     data class Picture(val bytes: ByteArray, val mime: String? = null) : DocBlock {
         override fun equals(other: Any?) = other is Picture && other.bytes.contentEquals(bytes)
