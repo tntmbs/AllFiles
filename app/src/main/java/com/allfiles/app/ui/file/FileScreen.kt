@@ -127,6 +127,11 @@ fun FileScreen(
         val f = file ?: return
         scope.launch {
             pendingCopyBytes = if (editing && dirty) runCatching { h.serialize() }.getOrNull() else null
+            if (editing && dirty) {
+                val bytes = pendingCopyBytes
+                val problem = if (bytes == null) R.string.error_save_failed else h!!.verify(bytes)
+                if (problem != null) { pendingCopyBytes = null; message(problem); return@launch }
+            }
             val target = if (editing && dirty && h != null) h.copyTarget(f.facts.name, f.facts.mimeType)
                 else f.facts.name to (f.facts.mimeType ?: "application/octet-stream")
             createDocument.launch(target)
@@ -139,7 +144,8 @@ fun FileScreen(
         saving = true
         scope.launch {
             val bytes = runCatching { current.serialize() }.getOrNull()
-            val result = if (bytes == null) R.string.error_save_failed else vm.save(bytes)
+            val problem = if (bytes == null) R.string.error_save_failed else runCatching { current.verify(bytes) }.getOrElse { R.string.error_save_failed }
+            val result = problem ?: vm.save(bytes!!)
             saving = false
             if (result == R.string.saved || result == R.string.saved_copy_only) {
                 current.markSaved()
@@ -208,7 +214,7 @@ fun FileScreen(
                                     Icon(Icons.Filled.Print, contentDescription = stringResource(R.string.action_print))
                                 }
                             }
-                            if (file.type.canEdit && h?.canEdit == true) {
+                            if ((file.type.canEdit || file.viewer == Viewer.HEX) && h?.canEdit == true) {
                                 IconButton(onClick = { h.startEditing() }) {
                                     Icon(Icons.Filled.Edit, contentDescription = stringResource(R.string.action_edit))
                                 }
@@ -249,7 +255,7 @@ fun FileScreen(
                     when (f.viewer) {
                         Viewer.TEXT -> TextViewer(f, forcedText = mode == OpenMode.TEXT, onHost = { host = it }, onMessage = { message(it) })
                         Viewer.TABLE -> CsvViewer(f, onHost = { host = it }, onMessage = { message(it) })
-                        Viewer.HEX -> HexViewer(f)
+                        Viewer.HEX -> HexViewer(f, onHost = { host = it })
                         Viewer.PDF -> PdfViewer(f, onHost = { host = it })
                         Viewer.DOCUMENT -> DocViewer(f, onHost = { host = it })
                         Viewer.SHEET -> SheetViewer(f, onHost = { host = it }, onMessage = { message(it) })

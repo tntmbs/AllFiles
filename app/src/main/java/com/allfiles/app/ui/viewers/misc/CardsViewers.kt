@@ -19,7 +19,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.EventAvailable
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.Row
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -49,6 +55,7 @@ import com.allfiles.app.appContainer
 import com.allfiles.app.files.HtmlExport
 import com.allfiles.app.files.TextCodec
 import com.allfiles.app.files.misc.CalEvent
+import com.allfiles.app.files.misc.CardDocument
 import com.allfiles.app.files.misc.Contact
 import com.allfiles.app.files.misc.ICalParser
 import com.allfiles.app.files.misc.VCardParser
@@ -63,7 +70,7 @@ import java.io.File
 
 private const val MAX_CARD_BYTES = 20L * 1024 * 1024
 
-/** Loads contacts (.vcf) or events (.ics) and prints them. */
+/** Loads contacts (.vcf) or events (.ics), prints them, and edits them (see [CardDocument]). */
 class CardsViewModel(app: Application, private val file: OpenedFile, private val calendar: Boolean) : AndroidViewModel(app), DocumentHost {
     var loading by mutableStateOf(true)
         private set
@@ -74,22 +81,92 @@ class CardsViewModel(app: Application, private val file: OpenedFile, private val
     var events by mutableStateOf<List<CalEvent>>(emptyList())
         private set
 
+    /** Items with their ids (in file order; events are shown sorted by time). */
+    var items by mutableStateOf<List<CardDocument.Item>>(emptyList())
+        private set
+
+    private var decoded: com.allfiles.app.files.DecodedText? = null
+    private var savedText = ""
+    private var doc: CardDocument? = null
+    private var editingState by mutableStateOf(false)
+    private var dirtyState by mutableStateOf(false)
+
     init {
         viewModelScope.launch {
             try {
-                val text = withContext(Dispatchers.IO) {
-                    TextCodec.decode(getApplication<Application>().appContainer.fileAccess.readAll(file.readUri, MAX_CARD_BYTES)).text
+                val d = withContext(Dispatchers.IO) {
+                    TextCodec.decode(getApplication<Application>().appContainer.fileAccess.readAll(file.readUri, MAX_CARD_BYTES))
                 }
-                withContext(Dispatchers.Default) {
-                    if (calendar) events = ICalParser.parse(text) else contacts = VCardParser.parse(text)
-                }
-                if (contacts.isEmpty() && events.isEmpty()) errorRes = if (calendar) R.string.ics_empty else R.string.vcf_empty
+                decoded = d
+                savedText = d.text
+                withContext(Dispatchers.Default) { load(d.text) }
             } catch (e: Throwable) {
                 errorRes = R.string.error_open_failed
             } finally {
                 loading = false
             }
         }
+    }
+
+    private fun load(text: String) {
+        val parsed = CardDocument.parse(text, calendar)
+        doc = parsed
+        refresh()
+    }
+
+    private fun refresh() {
+        val d = doc ?: return
+        val list = d.items
+        items = if (calendar) list.sortedBy { it.event?.start ?: Long.MAX_VALUE } else list
+        contacts = list.mapNotNull { it.contact }
+        events = list.mapNotNull { it.event }.sortedBy { it.start ?: Long.MAX_VALUE }
+        dirtyState = d.changed
+    }
+
+    // ------------------------------------------------------------- editing
+
+    override val canEdit: Boolean get() = !loading && errorRes == null && doc != null
+    override val isEditing: Boolean get() = editingState
+    override val isDirty: Boolean get() = dirtyState
+
+    override fun startEditing() {
+        if (canEdit) editingState = true
+    }
+
+    override fun discardChanges() {
+        load(savedText)
+        editingState = false
+    }
+
+    fun save(item: CardDocument.Item) { doc?.update(item); refresh() }
+    fun addContact(c: Contact) { doc?.add(c, null); refresh() }
+    fun addEvent(e: CalEvent) { doc?.add(null, e); refresh() }
+    fun delete(id: Int) { doc?.delete(id); refresh() }
+
+    override suspend fun serialize(): ByteArray {
+        val d = doc ?: throw IllegalStateException("not loaded")
+        val fmt = decoded ?: throw IllegalStateException("not loaded")
+        return withContext(Dispatchers.Default) { TextCodec.encode(d.write(), fmt) }
+    }
+
+    /** Reads the new file back and checks every contact / event is there with the right name / title. */
+    override suspend fun verify(bytes: ByteArray): Int? = withContext(Dispatchers.Default) {
+        val fmt = decoded ?: return@withContext R.string.error_save_failed
+        if (!TextCodec.canEncode(doc?.write() ?: "", fmt.charset)) return@withContext R.string.error_encoding_lossy
+        val back = runCatching { CardDocument.parse(TextCodec.decode(bytes).text, calendar).items }.getOrNull()
+            ?: return@withContext R.string.error_save_check_format
+        val expected = doc?.items ?: return@withContext R.string.error_save_failed
+        val same = back.size == expected.size && back.zip(expected).all { (a, b) ->
+            if (calendar) a.event?.title == b.event?.title && a.event?.start == b.event?.start
+            else a.contact?.name?.trim() == b.contact?.name?.trim()
+        }
+        if (same) null else R.string.error_save_check_format
+    }
+
+    override fun markSaved() {
+        val d = doc ?: return
+        savedText = d.write()
+        load(savedText)
     }
 
     override val canPrintHtml: Boolean get() = !loading && errorRes == null
@@ -145,24 +222,74 @@ fun ContactsViewer(file: OpenedFile, onHost: (DocumentHost?) -> Unit, onMessage:
     val app = context.applicationContext as Application
     val vm: CardsViewModel = viewModel(key = "vcf-${file.recent.id}", factory = CardsViewModel.factory(app, file, calendar = false))
     DisposableEffect(vm) { onHost(vm); onDispose { onHost(null) } }
+    var editing by remember { mutableStateOf<CardDocument.Item?>(null) }
+    var adding by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf<CardDocument.Item?>(null) }
     when {
         vm.loading -> CenteredProgress()
         vm.errorRes != null -> CenteredMessage(vm.errorRes!!)
         else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp)) {
-            items(vm.contacts) { c ->
+            if (vm.isEditing) {
+                item {
+                    Button(onClick = { adding = true }, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Filled.PersonAdd, null)
+                        Text(" " + stringResource(R.string.vcf_new_contact))
+                    }
+                }
+            }
+            if (vm.items.isEmpty()) item { Text(stringResource(R.string.vcf_empty), modifier = Modifier.padding(16.dp)) }
+            items(vm.items, key = { it.id }) { item ->
+                val c = item.contact ?: return@items
                 Card(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(c.name, style = MaterialTheme.typography.titleMedium.copy(textDirection = TextDirection.Content), fontWeight = FontWeight.SemiBold)
                         contactLines(c).forEach { Text(it, style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content)) }
-                        OutlinedButton(onClick = { if (!addContact(context, c)) onMessage(R.string.error_no_app) }) {
-                            Icon(Icons.Filled.PersonAdd, null)
-                            Text(" " + stringResource(R.string.vcf_add))
+                        if (vm.isEditing) {
+                            EditDeleteRow(onEdit = { editing = item }, onDelete = { confirmDelete = item })
+                        } else {
+                            OutlinedButton(onClick = { if (!addContact(context, c)) onMessage(R.string.error_no_app) }) {
+                                Icon(Icons.Filled.PersonAdd, null)
+                                Text(" " + stringResource(R.string.vcf_add))
+                            }
                         }
                     }
                 }
             }
         }
     }
+    editing?.let { item ->
+        ContactEditor(item.contact!!, onDismiss = { editing = null }) { vm.save(CardDocument.Item(item.id, it, null)); editing = null }
+    }
+    if (adding) ContactEditor(Contact(name = ""), onDismiss = { adding = false }) { vm.addContact(it); adding = false }
+    confirmDelete?.let { item ->
+        ConfirmDeleteDialog(item.contact?.name ?: "", onDismiss = { confirmDelete = null }) { vm.delete(item.id); confirmDelete = null }
+    }
+}
+
+@Composable
+private fun EditDeleteRow(onEdit: () -> Unit, onDelete: () -> Unit) {
+    Row {
+        OutlinedButton(onClick = onEdit) {
+            Icon(Icons.Filled.Edit, null)
+            Text(" " + stringResource(R.string.action_edit))
+        }
+        androidx.compose.foundation.layout.Spacer(Modifier.padding(4.dp))
+        TextButton(onClick = onDelete) {
+            Icon(Icons.Filled.Delete, null, tint = MaterialTheme.colorScheme.error)
+            Text(" " + stringResource(R.string.action_delete), color = MaterialTheme.colorScheme.error)
+        }
+    }
+}
+
+@Composable
+private fun ConfirmDeleteDialog(name: String, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.card_delete_title)) },
+        text = { Text(name, style = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Content)) },
+        confirmButton = { TextButton(onClick = onConfirm) { Text(stringResource(R.string.action_delete), color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } },
+    )
 }
 
 /** Opens the phone's Contacts app with the contact filled in; the user checks it and taps Save there. */
@@ -197,11 +324,24 @@ fun CalendarViewer(file: OpenedFile, onHost: (DocumentHost?) -> Unit, onMessage:
     val app = context.applicationContext as Application
     val vm: CardsViewModel = viewModel(key = "ics-${file.recent.id}", factory = CardsViewModel.factory(app, file, calendar = true))
     DisposableEffect(vm) { onHost(vm); onDispose { onHost(null) } }
+    var editing by remember { mutableStateOf<CardDocument.Item?>(null) }
+    var adding by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf<CardDocument.Item?>(null) }
     when {
         vm.loading -> CenteredProgress()
         vm.errorRes != null -> CenteredMessage(vm.errorRes!!)
         else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp)) {
-            items(vm.events) { e ->
+            if (vm.isEditing) {
+                item {
+                    Button(onClick = { adding = true }, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Filled.EventAvailable, null)
+                        Text(" " + stringResource(R.string.ics_new_event))
+                    }
+                }
+            }
+            if (vm.items.isEmpty()) item { Text(stringResource(R.string.ics_empty), modifier = Modifier.padding(16.dp)) }
+            items(vm.items, key = { it.id }) { item ->
+                val e = item.event ?: return@items
                 Card(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(e.title, style = MaterialTheme.typography.titleMedium.copy(textDirection = TextDirection.Content), fontWeight = FontWeight.SemiBold)
@@ -209,15 +349,34 @@ fun CalendarViewer(file: OpenedFile, onHost: (DocumentHost?) -> Unit, onMessage:
                         if (e.rrule != null) Text(stringResource(R.string.ics_repeats), style = MaterialTheme.typography.bodySmall)
                         e.location?.let { Text(it, style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content)) }
                         e.description?.let { Text(it, style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Content), maxLines = 8) }
-                        OutlinedButton(onClick = { if (!addEvent(context, e)) onMessage(R.string.error_no_app) }) {
-                            Icon(Icons.Filled.EventAvailable, null)
-                            Text(" " + stringResource(R.string.ics_add))
+                        if (vm.isEditing) {
+                            EditDeleteRow(onEdit = { editing = item }, onDelete = { confirmDelete = item })
+                        } else {
+                            OutlinedButton(onClick = { if (!addEvent(context, e)) onMessage(R.string.error_no_app) }) {
+                                Icon(Icons.Filled.EventAvailable, null)
+                                Text(" " + stringResource(R.string.ics_add))
+                            }
                         }
                     }
                 }
             }
         }
     }
+    editing?.let { item ->
+        EventEditor(item.event!!, onDismiss = { editing = null }) { vm.save(CardDocument.Item(item.id, null, it)); editing = null }
+    }
+    if (adding) {
+        val start = remember { nextHour() }
+        EventEditor(CalEvent(title = "", start = start, end = start + 3_600_000, allDay = false), onDismiss = { adding = false }) { vm.addEvent(it); adding = false }
+    }
+    confirmDelete?.let { item ->
+        ConfirmDeleteDialog(item.event?.title ?: "", onDismiss = { confirmDelete = null }) { vm.delete(item.id); confirmDelete = null }
+    }
+}
+
+private fun nextHour(): Long {
+    val now = java.time.ZonedDateTime.now().plusHours(1).withMinute(0).withSecond(0).withNano(0)
+    return now.toInstant().toEpochMilli()
 }
 
 /** Opens the phone's Calendar app with the event filled in; the user checks it and saves it there. */

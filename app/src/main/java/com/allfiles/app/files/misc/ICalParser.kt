@@ -38,7 +38,7 @@ object ICalParser {
         return out.sortedBy { it.start ?: Long.MAX_VALUE }
     }
 
-    private fun toEvent(lines: List<ContentLine>, zone: ZoneId): CalEvent {
+    internal fun toEvent(lines: List<ContentLine>, zone: ZoneId): CalEvent {
         fun get(name: String) = lines.firstOrNull { it.name == name }
         val start = get("DTSTART")
         val end = get("DTEND")

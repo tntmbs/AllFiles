@@ -39,6 +39,14 @@ object TextCodec {
         return bom + body
     }
 
+    /** True when every character of [text] can be written in [charset] without being replaced. */
+    fun canEncode(text: String, charset: Charset): Boolean {
+        if (charset == Charsets.UTF_8 || charset == Charsets.UTF_16LE || charset == Charsets.UTF_16BE || charset == Charsets.UTF_16) {
+            return true
+        }
+        return charset.newEncoder().canEncode(text)
+    }
+
     private fun bomFor(charset: Charset): ByteArray = when (charset) {
         Charsets.UTF_8 -> byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte())
         Charsets.UTF_16LE -> byteArrayOf(0xFF.toByte(), 0xFE.toByte())

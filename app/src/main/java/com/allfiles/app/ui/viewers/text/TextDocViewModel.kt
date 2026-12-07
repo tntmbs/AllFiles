@@ -52,6 +52,10 @@ class TextDocViewModel(app: Application, private val file: OpenedFile, forcedTex
 
     // ------------------------------------------------------------- editing state
     private var decoded: DecodedText? = null
+
+    /** How the text will be written back: encoding, byte-order mark and line breaks (changeable in edit mode). */
+    var saveFormat by mutableStateOf<DecodedText?>(null)
+        private set
     private var savedText = ""
     private val history = EditHistory()
 
@@ -97,6 +101,7 @@ class TextDocViewModel(app: Application, private val file: OpenedFile, forcedTex
                 }
                 if (large && readOnlyReason == null) readOnlyReason = ReadOnlyReason.LARGE
                 decoded = d
+                saveFormat = d.copy(text = "")
                 val text = d.text
                 savedText = text
                 value = TextFieldValue(text)
@@ -144,11 +149,13 @@ class TextDocViewModel(app: Application, private val file: OpenedFile, forcedTex
     override fun startEditing() {
         if (!canEdit) return
         preview = false
+        saveFormat = saveFormat ?: decoded?.copy(text = "")
         editingState = true
         refreshMatches()
     }
 
     override fun discardChanges() {
+        saveFormat = decoded?.copy(text = "")
         val changed = value.text != savedText
         value = TextFieldValue(savedText)
         history.clear()
@@ -159,9 +166,82 @@ class TextDocViewModel(app: Application, private val file: OpenedFile, forcedTex
     }
 
     override suspend fun serialize(): ByteArray {
-        val d = decoded ?: throw IllegalStateException("not loaded")
+        val d = saveFormat ?: throw IllegalStateException("not loaded")
         val text = value.text
         return withContext(Dispatchers.Default) { TextCodec.encode(text, d) }
+    }
+
+    /** The chosen encoding must be able to hold every character (e.g. Hebrew can't be written as Windows-1252). */
+    override suspend fun verify(bytes: ByteArray): Int? {
+        val d = saveFormat ?: return R.string.error_save_failed
+        val text = value.text
+        val ok = withContext(Dispatchers.Default) { TextCodec.canEncode(text, d.charset) }
+        return if (ok) null else R.string.error_encoding_lossy
+    }
+
+    /** Changes the encoding / byte-order mark used when saving. */
+    fun setEncoding(charset: java.nio.charset.Charset, bom: Boolean) {
+        val f = saveFormat ?: return
+        saveFormat = f.copy(charset = charset, hasBom = bom)
+        updateDirty()
+    }
+
+    /** Changes the line breaks used when saving (LF or CRLF). */
+    fun setLineSeparator(sep: String) {
+        val f = saveFormat ?: return
+        saveFormat = f.copy(lineSeparator = sep)
+        updateDirty()
+    }
+
+    private fun updateDirty() {
+        val d = decoded
+        val f = saveFormat
+        val formatChanged = d != null && f != null &&
+            (d.charset != f.charset || d.hasBom != f.hasBom || d.lineSeparator != f.lineSeparator)
+        dirtyState = formatChanged || value.text.length != savedText.length || value.text != savedText
+    }
+
+    // ------------------------------------------------------------- tools
+
+    val isJson: Boolean get() = lang == CodeLang.JSON || file.type.extension == "json"
+    val isMarkdown: Boolean get() = kind == Kind.MARKDOWN
+    val hasPreviewMode: Boolean get() = kind == Kind.MARKDOWN || kind == Kind.HTML || file.type.extension == "svg"
+
+    /** Applies a Markdown toolbar action as one undo step. */
+    fun applyEdit(e: com.allfiles.app.files.MarkdownEdit.Edit) {
+        onEdit(TextFieldValue(e.text, TextRange(e.start, e.end)))
+    }
+
+    /** Re-indents JSON. Returns false when it isn't valid JSON (use [checkJson] to find the problem). */
+    fun tidyJson(minify: Boolean): Boolean {
+        val out = if (minify) com.allfiles.app.files.JsonTools.minify(value.text) else com.allfiles.app.files.JsonTools.pretty(value.text)
+        if (out == null) return false
+        if (out != value.text) onEdit(TextFieldValue(out, TextRange(0)))
+        return true
+    }
+
+    /** Checks the JSON; on an error moves the cursor there. */
+    fun checkJson(): com.allfiles.app.files.JsonTools.JsonError? {
+        val err = com.allfiles.app.files.JsonTools.check(value.text) ?: return null
+        if (editingState) value = value.copy(selection = TextRange(err.offset.coerceIn(0, value.text.length)))
+        return err
+    }
+
+    val lineCount: Int get() = value.text.count { it == '\n' } + 1
+
+    /** Offset of the start of 1-based line [line]; moves the cursor there when editing. */
+    fun goToLine(line: Int): Int {
+        val text = value.text
+        var offset = 0
+        var n = 1
+        while (n < line) {
+            val next = text.indexOf('\n', offset)
+            if (next < 0) break
+            offset = next + 1
+            n++
+        }
+        if (editingState) value = value.copy(selection = TextRange(offset))
+        return offset
     }
 
     private var beforeAi: String? = null
@@ -184,6 +264,7 @@ class TextDocViewModel(app: Application, private val file: OpenedFile, forcedTex
     }
 
     override fun markSaved() {
+        saveFormat?.let { decoded = it }
         savedText = value.text
         dirtyState = false
         viewModelScope.launch { rebuildLines(savedText) }
@@ -196,7 +277,7 @@ class TextDocViewModel(app: Application, private val file: OpenedFile, forcedTex
         if (old.text != newValue.text) {
             history.record(old.text, newValue.text, old.selection.start, newValue.selection.start)
             value = newValue
-            dirtyState = newValue.text.length != savedText.length || newValue.text != savedText
+            updateDirty()
             updateUndoState()
             if (findOpen && query.isNotEmpty()) refreshMatches()
         } else {
@@ -216,7 +297,7 @@ class TextDocViewModel(app: Application, private val file: OpenedFile, forcedTex
 
     private fun applyHistory(r: EditHistory.Result) {
         value = TextFieldValue(r.text, TextRange(r.cursor))
-        dirtyState = r.text != savedText
+        updateDirty()
         updateUndoState()
         refreshMatches()
     }

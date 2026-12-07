@@ -9,6 +9,27 @@ import android.app.Application
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
+import androidx.compose.material.icons.filled.CheckBox
+import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.FormatBold
+import androidx.compose.material.icons.filled.FormatItalic
+import androidx.compose.material.icons.filled.FormatListNumbered
+import androidx.compose.material.icons.filled.FormatQuote
+import androidx.compose.material.icons.filled.FormatStrikethrough
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.TableChart
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.RadioButton
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -101,11 +122,14 @@ fun TextViewer(file: OpenedFile, forcedText: Boolean, onHost: (DocumentHost?) ->
                 Banner(stringResource(if (reason == ReadOnlyReason.LARGE) R.string.text_large_read_only else R.string.text_not_text_read_only))
             }
             val hasPreview = !vm.isEditing && (vm.kind == Kind.MARKDOWN || vm.kind == Kind.HTML)
-            Toolbar(vm, hasPreview)
-            if (vm.findOpen && !(hasPreview && vm.preview)) FindBar(vm, onMessage)
+            val editPreview = vm.isEditing && vm.hasPreviewMode && vm.preview
+            Toolbar(vm, hasPreview, onMessage)
+            if (vm.isEditing && vm.isMarkdown && !editPreview) MarkdownBar(vm)
+            if (vm.findOpen && !(hasPreview && vm.preview) && !editPreview) FindBar(vm, onMessage)
             HorizontalDivider()
             when {
                 hasPreview && vm.preview -> Preview(vm)
+                editPreview -> Preview(vm)
                 vm.isEditing -> Editor(vm)
                 else -> LinesView(vm)
             }
@@ -126,7 +150,7 @@ private fun Banner(text: String) {
 }
 
 @Composable
-private fun Toolbar(vm: TextDocViewModel, hasPreview: Boolean) {
+private fun Toolbar(vm: TextDocViewModel, hasPreview: Boolean, onMessage: (Int) -> Unit) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         if (hasPreview) {
             SingleChoiceSegmentedButtonRow(Modifier.weight(1f).padding(vertical = 4.dp)) {
@@ -152,11 +176,232 @@ private fun Toolbar(vm: TextDocViewModel, hasPreview: Boolean) {
         } else {
             Box(Modifier.weight(1f))
         }
-        if (!(hasPreview && vm.preview)) {
+        if (vm.isEditing && vm.hasPreviewMode) {
+            IconButton(onClick = { vm.preview = !vm.preview }) {
+                Icon(
+                    if (vm.preview) Icons.Filled.EditNote else Icons.Filled.Visibility,
+                    contentDescription = stringResource(if (vm.preview) R.string.text_source else R.string.text_preview),
+                )
+            }
+        }
+        if (!(hasPreview && vm.preview) && !(vm.isEditing && vm.preview)) {
             IconButton(onClick = { vm.findOpen = !vm.findOpen; if (!vm.findOpen) vm.updateQuery("") else vm.updateQuery(vm.query) }) {
                 Icon(Icons.Filled.Search, contentDescription = stringResource(R.string.action_find))
             }
         }
+        if (!(hasPreview && vm.preview)) TextToolsMenu(vm, onMessage)
+    }
+}
+
+/** Go to line, JSON tidy-up / check, and (when editing) the encoding and line breaks used for saving. */
+@Composable
+private fun TextToolsMenu(vm: TextDocViewModel, onMessage: (Int) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var open by remember { mutableStateOf(false) }
+    var dialog by remember { mutableStateOf<String?>(null) }
+    var jsonError by remember { mutableStateOf<com.allfiles.app.files.JsonTools.JsonError?>(null) }
+    Box {
+        IconButton(onClick = { open = true }) {
+            Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.text_tools))
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(text = { Text(stringResource(R.string.text_go_to_line)) }, onClick = { open = false; dialog = "line" })
+            if (vm.isJson) {
+                DropdownMenuItem(text = { Text(stringResource(R.string.json_check)) }, onClick = {
+                    open = false
+                    val err = vm.checkJson()
+                    if (err == null) onMessage(R.string.json_valid) else {
+                        jsonError = err
+                        scope.launch { FindNav.jump(err.offset) }
+                    }
+                })
+                if (vm.isEditing) {
+                    DropdownMenuItem(text = { Text(stringResource(R.string.json_tidy)) }, onClick = {
+                        open = false
+                        if (!vm.tidyJson(minify = false)) onMessage(R.string.json_invalid_cant_tidy)
+                    })
+                    DropdownMenuItem(text = { Text(stringResource(R.string.json_minify)) }, onClick = {
+                        open = false
+                        if (!vm.tidyJson(minify = true)) onMessage(R.string.json_invalid_cant_tidy)
+                    })
+                }
+            }
+            if (vm.isEditing) {
+                DropdownMenuItem(text = { Text(stringResource(R.string.text_encoding)) }, onClick = { open = false; dialog = "encoding" })
+                DropdownMenuItem(text = { Text(stringResource(R.string.text_line_breaks)) }, onClick = { open = false; dialog = "breaks" })
+            }
+        }
+    }
+    when (dialog) {
+        "line" -> GoToLineDialog(vm.lineCount, onDismiss = { dialog = null }) { line ->
+            dialog = null
+            val offset = vm.goToLine(line)
+            scope.launch { FindNav.jump(offset) }
+        }
+        "encoding" -> EncodingDialog(vm, onDismiss = { dialog = null })
+        "breaks" -> LineBreaksDialog(vm, onDismiss = { dialog = null })
+    }
+    jsonError?.let { e ->
+        AlertDialog(
+            onDismissRequest = { jsonError = null },
+            title = { Text(stringResource(R.string.json_problem_title)) },
+            text = { Text(stringResource(R.string.json_problem, e.line, e.column, e.reason)) },
+            confirmButton = { TextButton(onClick = { jsonError = null }) { Text(stringResource(R.string.action_ok)) } },
+        )
+    }
+}
+
+@Composable
+private fun GoToLineDialog(max: Int, onDismiss: () -> Unit, onGo: (Int) -> Unit) {
+    var text by remember { mutableStateOf("") }
+    val n = text.toIntOrNull()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.text_go_to_line)) },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { v -> text = v.filter { it.isDigit() }.take(9) },
+                singleLine = true,
+                label = { Text(stringResource(R.string.text_line_range, max)) },
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+            )
+        },
+        confirmButton = {
+            TextButton(enabled = n != null && n in 1..max, onClick = { onGo(n!!) }) { Text(stringResource(R.string.action_go)) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } },
+    )
+}
+
+private data class EncodingChoice(val label: String, val charset: java.nio.charset.Charset, val bom: Boolean)
+
+private val ENCODINGS = listOf(
+    EncodingChoice("UTF-8", Charsets.UTF_8, false),
+    EncodingChoice("UTF-8 (BOM)", Charsets.UTF_8, true),
+    EncodingChoice("UTF-16 LE", Charsets.UTF_16LE, true),
+    EncodingChoice("UTF-16 BE", Charsets.UTF_16BE, true),
+    EncodingChoice("Windows-1255 (Hebrew)", com.allfiles.app.files.TextCodec.WINDOWS_1255, false),
+    EncodingChoice("Windows-1252 (Western)", com.allfiles.app.files.TextCodec.WINDOWS_1252, false),
+)
+
+@Composable
+private fun EncodingDialog(vm: TextDocViewModel, onDismiss: () -> Unit) {
+    val current = vm.saveFormat
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.text_encoding)) },
+        text = {
+            Column {
+                Text(stringResource(R.string.text_encoding_hint), style = MaterialTheme.typography.bodySmall)
+                ENCODINGS.forEach { e ->
+                    val selected = current != null && current.charset == e.charset && current.hasBom == e.bom
+                    Row(
+                        Modifier.fillMaxWidth().clickable { vm.setEncoding(e.charset, e.bom); onDismiss() }.padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = selected, onClick = { vm.setEncoding(e.charset, e.bom); onDismiss() })
+                        Text(e.label)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_close)) } },
+    )
+}
+
+@Composable
+private fun LineBreaksDialog(vm: TextDocViewModel, onDismiss: () -> Unit) {
+    val current = vm.saveFormat?.lineSeparator
+    val options = listOf("\n" to R.string.text_breaks_lf, "\r\n" to R.string.text_breaks_crlf)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.text_line_breaks)) },
+        text = {
+            Column {
+                options.forEach { (sep, label) ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable { vm.setLineSeparator(sep); onDismiss() }.padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = current == sep, onClick = { vm.setLineSeparator(sep); onDismiss() })
+                        Text(stringResource(label))
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_close)) } },
+    )
+}
+
+/** Markdown formatting buttons shown above the editor. */
+@Composable
+private fun MarkdownBar(vm: TextDocViewModel) {
+    val ctx = LocalContext.current
+    var linkDialog by remember { mutableStateOf(false) }
+    fun sel() = vm.value.selection
+    fun wrap(mark: String) {
+        val s = sel()
+        vm.applyEdit(com.allfiles.app.files.MarkdownEdit.wrap(vm.value.text, s.start, s.end, mark, ctx.getString(R.string.md_text)))
+    }
+    fun line(kind: com.allfiles.app.files.MarkdownEdit.Line) {
+        val s = sel()
+        vm.applyEdit(com.allfiles.app.files.MarkdownEdit.line(vm.value.text, s.start, s.end, kind))
+    }
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        MdButton(Icons.Filled.FormatBold, R.string.format_bold) { wrap("**") }
+        MdButton(Icons.Filled.FormatItalic, R.string.format_italic) { wrap("*") }
+        MdButton(Icons.Filled.FormatStrikethrough, R.string.format_strike) { wrap("~~") }
+        MdButton(Icons.Filled.Code, R.string.md_code) { wrap("`") }
+        MdText("H1", R.string.md_heading1) { line(com.allfiles.app.files.MarkdownEdit.Line.HEADING1) }
+        MdText("H2", R.string.md_heading2) { line(com.allfiles.app.files.MarkdownEdit.Line.HEADING2) }
+        MdText("H3", R.string.md_heading3) { line(com.allfiles.app.files.MarkdownEdit.Line.HEADING3) }
+        MdButton(Icons.AutoMirrored.Filled.FormatListBulleted, R.string.md_bullets) { line(com.allfiles.app.files.MarkdownEdit.Line.BULLET) }
+        MdButton(Icons.Filled.FormatListNumbered, R.string.md_numbers) { line(com.allfiles.app.files.MarkdownEdit.Line.NUMBERED) }
+        MdButton(Icons.Filled.CheckBox, R.string.md_tasks) { line(com.allfiles.app.files.MarkdownEdit.Line.TASK) }
+        MdButton(Icons.Filled.FormatQuote, R.string.md_quote) { line(com.allfiles.app.files.MarkdownEdit.Line.QUOTE) }
+        MdButton(Icons.Filled.Link, R.string.md_link) { linkDialog = true }
+        MdButton(Icons.Filled.TableChart, R.string.md_table) {
+            vm.applyEdit(com.allfiles.app.files.MarkdownEdit.table(vm.value.text, sel().start, 3, 2, ctx.getString(R.string.md_column)))
+        }
+    }
+    if (linkDialog) {
+        var url by remember { mutableStateOf("https://") }
+        AlertDialog(
+            onDismissRequest = { linkDialog = false },
+            title = { Text(stringResource(R.string.md_link)) },
+            text = {
+                OutlinedTextField(
+                    value = url, onValueChange = { url = it }, singleLine = true,
+                    label = { Text(stringResource(R.string.md_link_address)) },
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Ltr),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    linkDialog = false
+                    val s = sel()
+                    vm.applyEdit(com.allfiles.app.files.MarkdownEdit.link(vm.value.text, s.start, s.end, url, ctx.getString(R.string.md_text)))
+                }) { Text(stringResource(R.string.action_ok)) }
+            },
+            dismissButton = { TextButton(onClick = { linkDialog = false }) { Text(stringResource(R.string.action_cancel)) } },
+        )
+    }
+}
+
+@Composable
+private fun MdButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: Int, onClick: () -> Unit) {
+    IconButton(onClick = onClick) { Icon(icon, contentDescription = stringResource(label)) }
+}
+
+@Composable
+private fun MdText(text: String, label: Int, onClick: () -> Unit) {
+    val desc = stringResource(label)
+    TextButton(onClick = onClick, modifier = Modifier.semantics { contentDescription = desc }) {
+        Text(text, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
     }
 }
 

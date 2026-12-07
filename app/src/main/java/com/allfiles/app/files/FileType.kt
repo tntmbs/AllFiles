@@ -55,8 +55,8 @@ enum class Kind(
 
     // J. Other view-only types
     EPUB(Group.OTHER, printable = true),
-    VCARD(Group.OTHER, printable = true),
-    ICALENDAR(Group.OTHER, printable = true),
+    VCARD(Group.OTHER, editable = true, printable = true),
+    ICALENDAR(Group.OTHER, editable = true, printable = true),
     FONT(Group.OTHER),
 
     // K. Known but not supported

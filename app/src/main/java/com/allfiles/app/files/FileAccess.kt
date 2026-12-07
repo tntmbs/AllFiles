@@ -27,6 +27,12 @@ class FileTooLargeException(val size: Long, val limit: Long) : IOException("File
 class LowStorageException : IOException("Not enough storage space")
 
 /**
+ * The saved file read back differently from what we wrote. The original content has been put back
+ * ([restored] true) or, if even that failed, the file may be damaged ([restored] false).
+ */
+class SaveCheckException(val restored: Boolean) : IOException("Saved file did not read back the same")
+
+/**
  * Everything that touches file bytes behind a URI: reading facts, reading content, checking whether we
  * may write, and writing safely (temp file first, then copy over the original with "wt").
  */
@@ -191,6 +197,61 @@ class FileAccess(private val context: Context) {
 
     /** Writes a fresh file (e.g. one just created with ACTION_CREATE_DOCUMENT). */
     fun writeNew(uri: Uri, writer: (OutputStream) -> Unit) = overwrite(uri, writer)
+
+    /**
+     * Overwrites the file behind [uri] with [bytes] and then reads it back to check it. The original content is
+     * kept in a backup first; if the file reads back differently (or the write fails half-way), the backup is
+     * written back, so the user's file is never left damaged. Throws [SaveCheckException] on a bad read-back.
+     */
+    fun overwriteChecked(uri: Uri, bytes: ByteArray) {
+        val backupDir = File(context.cacheDir, "save-backup").apply { mkdirs() }
+        val backup = File.createTempFile("orig", ".bak", backupDir)
+        try {
+            val hasBackup = try {
+                ensureSpace(bytes.size.toLong())
+                open(uri).use { input -> backup.outputStream().use { input.copyTo(it) } }
+                true
+            } catch (e: LowStorageException) {
+                throw e
+            } catch (e: IOException) {
+                false // a new or unreadable file: nothing to protect
+            }
+            try {
+                overwrite(uri) { it.write(bytes) }
+            } catch (e: Exception) {
+                if (hasBackup) runCatching { restore(uri, backup) }
+                throw e
+            }
+            val same = try {
+                open(uri).use { sameAs(it, bytes) }
+            } catch (e: IOException) {
+                null // some providers can't be read right after writing: can't check, keep what we wrote
+            }
+            if (same == false) {
+                val restored = hasBackup && runCatching { restore(uri, backup) }.isSuccess
+                throw SaveCheckException(restored)
+            }
+        } finally {
+            backup.delete()
+        }
+    }
+
+    private fun restore(uri: Uri, backup: File) {
+        overwrite(uri) { out -> backup.inputStream().use { it.copyTo(out) } }
+    }
+
+    private fun sameAs(input: InputStream, bytes: ByteArray): Boolean {
+        val buf = ByteArray(64 * 1024)
+        var pos = 0
+        while (true) {
+            val n = input.read(buf)
+            if (n < 0) break
+            if (pos + n > bytes.size) return false
+            for (i in 0 until n) if (buf[i] != bytes[pos + i]) return false
+            pos += n
+        }
+        return pos == bytes.size
+    }
 
     /** Copies the original bytes of [source] into [target] (Save as copy without changes). */
     fun copyUri(source: Uri, target: Uri) {

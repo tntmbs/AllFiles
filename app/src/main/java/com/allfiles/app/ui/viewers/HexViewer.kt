@@ -37,6 +37,9 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.allfiles.app.R
 import com.allfiles.app.appContainer
 import com.allfiles.app.ui.file.OpenedFile
+import com.allfiles.app.ui.file.DocumentHost
+import com.allfiles.app.files.HexBuffer
+import androidx.compose.runtime.DisposableEffect
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -51,7 +54,7 @@ import java.nio.channels.FileChannel
  * Reads any file in pages for the hex viewer, without loading the whole file. Content URIs that cannot
  * seek (pipes) are first copied to the cache folder.
  */
-class HexViewModel(app: Application, private val file: OpenedFile) : AndroidViewModel(app) {
+class HexViewModel(app: Application, private val file: OpenedFile) : AndroidViewModel(app), DocumentHost {
     private val access = app.appContainer.fileAccess
     private var channel: FileChannel? = null
     private var closeable: AutoCloseable? = null
@@ -102,8 +105,73 @@ class HexViewModel(app: Application, private val file: OpenedFile) : AndroidView
         size = channel!!.size()
     }
 
+    // ------------------------------------------------------------- editing
+
+    /** The whole file while editing (files up to [MAX_EDIT_BYTES]); null when viewing. */
+    var buffer by mutableStateOf<HexBuffer?>(null)
+        private set
+
+    /** Bumped on every change so the rows redraw. */
+    var version by mutableStateOf(0)
+        private set
+    private var savedVersion = 0
+    private var loadingEdit by mutableStateOf(false)
+
+    override val canEdit: Boolean get() = size in 0..MAX_EDIT_BYTES && !failed && !loadingEdit
+    override val isEditing: Boolean get() = buffer != null
+    override val isDirty: Boolean get() = buffer != null && version != savedVersion
+
+    override fun startEditing() {
+        if (!canEdit || buffer != null) return
+        loadingEdit = true
+        viewModelScope.launch {
+            try {
+                val bytes = withContext(Dispatchers.IO) { access.readAll(file.readUri, MAX_EDIT_BYTES) }
+                buffer = HexBuffer(bytes)
+                version = 0
+                savedVersion = 0
+            } catch (e: Exception) {
+                failed = true
+            } finally {
+                loadingEdit = false
+            }
+        }
+    }
+
+    override fun discardChanges() {
+        buffer = null
+        version = 0
+        savedVersion = 0
+    }
+
+    override suspend fun serialize(): ByteArray = buffer?.toByteArray() ?: throw IllegalStateException("not editing")
+
+    override fun markSaved() {
+        savedVersion = version
+        pages.clear()
+        buffer?.let { size = it.size.toLong() }
+    }
+
+    private fun changed() {
+        version++
+    }
+
+    fun overwrite(at: Int, bytes: ByteArray) { buffer?.overwrite(at, bytes); changed() }
+    fun insert(at: Int, bytes: ByteArray) { buffer?.insert(at, bytes); changed() }
+    fun delete(at: Int, count: Int) { buffer?.delete(at, count); changed() }
+    fun undo() { if (buffer?.undo() == true) changed() }
+    fun redo() { if (buffer?.redo() == true) changed() }
+
+    /** Size shown: the edited size while editing. */
+    val shownSize: Long get() = buffer?.let { version.let { _ -> it.size.toLong() } } ?: size
+
     /** Returns [length] bytes from [offset] (fewer at the end of the file). */
-    suspend fun read(offset: Long, length: Int): ByteArray = mutex.withLock {
+    suspend fun read(offset: Long, length: Int): ByteArray {
+        buffer?.let { return it.slice(offset.toInt(), length) }
+        return readFile(offset, length)
+    }
+
+    private suspend fun readFile(offset: Long, length: Int): ByteArray = mutex.withLock {
         withContext(Dispatchers.IO) {
             val page = offset / PAGE
             val first = loadPage(page)
@@ -139,6 +207,9 @@ class HexViewModel(app: Application, private val file: OpenedFile) : AndroidView
     companion object {
         const val PAGE = 16 * 1024
 
+        /** Larger files open read-only in the hex viewer (the whole file is kept in memory while editing). */
+        const val MAX_EDIT_BYTES = 32L * 1024 * 1024
+
         fun factory(app: Application, file: OpenedFile) = viewModelFactory {
             initializer { HexViewModel(app, file) }
         }
@@ -168,9 +239,17 @@ private fun formatRow(offset: Long, bytes: ByteArray, perRow: Int): String {
 }
 
 @Composable
-fun HexViewer(file: OpenedFile) {
+fun HexViewer(file: OpenedFile, onHost: (DocumentHost?) -> Unit = {}) {
     val app = LocalContext.current.applicationContext as Application
     val vm: HexViewModel = viewModel(key = "hex-${file.recent.id}", factory = HexViewModel.factory(app, file))
+    DisposableEffect(vm) {
+        onHost(vm)
+        onDispose { onHost(null) }
+    }
+    if (vm.isEditing) {
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) { HexEditor(vm) }
+        return
+    }
 
     // Offsets and hex bytes are always shown left-to-right, also in Hebrew.
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
@@ -185,7 +264,7 @@ fun HexViewer(file: OpenedFile) {
                 val rowCount = ((vm.size + perRow - 1) / perRow).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
                 Column {
                     Text(
-                        stringResource(R.string.hex_size, vm.size),
+                        stringResource(if (vm.size > HexViewModel.MAX_EDIT_BYTES) R.string.hex_size_read_only else R.string.hex_size, vm.size),
                         style = MaterialTheme.typography.labelMedium,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                     )

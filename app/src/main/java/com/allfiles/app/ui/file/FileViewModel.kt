@@ -18,6 +18,7 @@ import com.allfiles.app.files.FileTypeDetector
 import com.allfiles.app.files.Group
 import com.allfiles.app.files.Kind
 import com.allfiles.app.files.LowStorageException
+import com.allfiles.app.files.SaveCheckException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -165,20 +166,22 @@ class FileViewModel(app: Application, private val recentId: Long, private val mo
         val file = (state.value as? FileState.Ready)?.file ?: return@withContext R.string.error_save_failed
         try {
             when (file.saveMode) {
-                SaveMode.ORIGINAL -> access.overwrite(file.readUri) { it.write(bytes) }
+                SaveMode.ORIGINAL -> access.overwriteChecked(file.readUri, bytes)
                 SaveMode.ORIGINAL_AND_COPY -> {
                     val original = SessionGrants.writableOriginals[file.recent.id] ?: throw SecurityException()
-                    access.overwrite(original) { it.write(bytes) }
+                    access.overwriteChecked(original, bytes)
                     // Keep our copy in step, so reopening from Recents shows the latest version.
-                    access.overwrite(file.readUri) { it.write(bytes) }
+                    access.overwriteChecked(file.readUri, bytes)
                 }
-                SaveMode.COPY_ONLY -> access.overwrite(file.readUri) { it.write(bytes) }
+                SaveMode.COPY_ONLY -> access.overwriteChecked(file.readUri, bytes)
                 SaveMode.NONE -> return@withContext R.string.error_not_writable
             }
             updateSize(file, bytes.size.toLong())
             if (file.saveMode == SaveMode.COPY_ONLY) R.string.saved_copy_only else R.string.saved
         } catch (e: LowStorageException) {
             R.string.error_low_storage
+        } catch (e: SaveCheckException) {
+            if (e.restored) R.string.error_save_check_restored else R.string.error_save_check_failed
         } catch (e: SecurityException) {
             R.string.error_not_writable
         } catch (e: Exception) {

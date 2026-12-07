@@ -23,6 +23,13 @@ interface DocumentHost {
     /** The file's new content in its original format. */
     suspend fun serialize(): ByteArray = throw UnsupportedOperationException()
 
+    /**
+     * Checks [bytes] from [serialize] before they are written: re-reads them in the file's own format and makes
+     * sure nothing was lost. Returns null when they are fine, or a string resource explaining the problem (then
+     * nothing is written and the user's file stays as it was).
+     */
+    suspend fun verify(bytes: ByteArray): Int? = null
+
     /** Called after a successful Save: the current content is now the saved content. */
     fun markSaved() {}
 

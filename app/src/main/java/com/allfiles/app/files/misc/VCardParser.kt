@@ -115,7 +115,7 @@ object VCardParser {
         return out
     }
 
-    private fun toContact(lines: List<ContentLine>): Contact {
+    internal fun toContact(lines: List<ContentLine>): Contact {
         fun first(name: String) = lines.firstOrNull { it.name == name }?.value?.let(ContentLines::unescape)?.takeIf { it.isNotBlank() }
         val n = lines.firstOrNull { it.name == "N" }?.value?.split(';')?.map(ContentLines::unescape)
         val fromN = n?.let { listOf(it.getOrNull(3), it.getOrNull(1), it.getOrNull(2), it.getOrNull(0), it.getOrNull(4)) }
