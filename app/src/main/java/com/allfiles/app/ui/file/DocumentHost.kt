@@ -55,4 +55,10 @@ interface DocumentHost {
 
     /** Puts back what the editor had just before [applyAi]. */
     fun undoAi() {}
+
+    /** True when the AI chat can at least answer questions about this file (it may not be able to change it). */
+    val supportsAiChat: Boolean get() = supportsAi
+
+    /** The content the AI chat reads to answer questions (by default the same as [aiPayload]). */
+    fun aiContext(): com.allfiles.app.ai.AiPayload? = aiPayload()
 }

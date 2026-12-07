@@ -169,6 +169,11 @@ class CardsViewModel(app: Application, private val file: OpenedFile, private val
         load(savedText)
     }
 
+    // The AI chat can answer questions about the contacts / events (it can't change them: the editors do that).
+    override val supportsAiChat: Boolean get() = !loading && errorRes == null && doc != null
+    override fun aiContext(): com.allfiles.app.ai.AiPayload? =
+        doc?.let { com.allfiles.app.ai.AiPayload(com.allfiles.app.ai.AiPayload.FORMAT_TEXT, text = it.write()) }
+
     override val canPrintHtml: Boolean get() = !loading && errorRes == null
     override fun printHtml(): String {
         val ctx = getApplication<Application>()

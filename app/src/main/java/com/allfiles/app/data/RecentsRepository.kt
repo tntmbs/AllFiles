@@ -247,6 +247,8 @@ class RecentsRepository(
     suspend fun remove(recent: RecentFile) = withContext(Dispatchers.IO) {
         dao.delete(recent.id)
         recent.copyPath?.let { deleteCopy(it) }
+        java.io.File(java.io.File(context.filesDir, "chat"), "${recent.id}.json").delete() // its AI chat
+        com.allfiles.app.ui.file.ChatSessions.drop(recent.id)
         SessionGrants.writableOriginals.remove(recent.id)
         SessionGrants.readableOriginals.remove(recent.id)
         if (recent.source == RecentSource.PICKED) releasePermission(recent.uri.toUri())
@@ -256,6 +258,8 @@ class RecentsRepository(
         val all = dao.getAll()
         dao.deleteAll()
         copiesDir.deleteRecursively()
+        java.io.File(context.filesDir, "chat").deleteRecursively() // the AI chats
+        com.allfiles.app.ui.file.ChatSessions.dropAll()
         SessionGrants.writableOriginals.clear()
         SessionGrants.readableOriginals.clear()
         all.filter { it.source == RecentSource.PICKED }.forEach { releasePermission(it.uri.toUri()) }

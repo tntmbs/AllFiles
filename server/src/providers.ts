@@ -1,4 +1,6 @@
 import type { EditRequest } from "./schema";
+import type { ChatMessage } from "./chat";
+import { sseData } from "./sse";
 
 export interface Env {
   FIREBASE_PROJECT_ID: string;
@@ -26,6 +28,8 @@ export interface Provider {
   name: string;
   /** Returns the model's raw reply text. Throws on HTTP errors and timeouts. */
   call(system: string, user: string, signal: AbortSignal): Promise<string>;
+  /** Streams a chat reply piece by piece. Throws on HTTP errors before the first piece. */
+  chat(system: string, messages: ChatMessage[], signal: AbortSignal): AsyncGenerator<string>;
 }
 
 export class ProviderError extends Error {
@@ -75,6 +79,31 @@ function openAiCompatible(
       if (!content) throw new ProviderError(name, 502, "empty reply");
       return content;
     },
+    async *chat(system, messages, signal) {
+      const res = await fetch(url, {
+        method: "POST",
+        signal,
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}`, ...headers },
+        body: JSON.stringify({
+          model,
+          temperature: 0.3,
+          stream: true,
+          messages: [{ role: "system", content: system }, ...messages],
+          ...extra,
+        }),
+      });
+      if (!res.ok || !res.body) throw new ProviderError(name, res.status, (await res.text()).slice(0, 200), retryAfter(res));
+      for await (const data of sseData(res.body)) {
+        if (data === "[DONE]") break;
+        let piece: string | undefined;
+        try {
+          piece = (JSON.parse(data) as { choices?: { delta?: { content?: string | null } }[] }).choices?.[0]?.delta?.content ?? undefined;
+        } catch {
+          continue;
+        }
+        if (piece) yield piece;
+      }
+    },
   };
 }
 
@@ -98,6 +127,30 @@ function gemini(key: string, model: string): Provider {
       const text = data.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("");
       if (!text) throw new ProviderError("gemini", 502, "empty reply");
       return text;
+    },
+    async *chat(system, messages, signal) {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
+      const res = await fetch(url, {
+        method: "POST",
+        signal,
+        headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: system }] },
+          contents: messages.map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] })),
+          generationConfig: { temperature: 0.3 },
+        }),
+      });
+      if (!res.ok || !res.body) throw new ProviderError("gemini", res.status, (await res.text()).slice(0, 200), retryAfter(res));
+      for await (const data of sseData(res.body)) {
+        let piece: string | undefined;
+        try {
+          const d = JSON.parse(data) as { candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[] };
+          piece = d.candidates?.[0]?.content?.parts?.filter((p) => !p.thought).map((p) => p.text ?? "").join("");
+        } catch {
+          continue;
+        }
+        if (piece) yield piece;
+      }
     },
   };
 }
@@ -133,6 +186,33 @@ function workersAi(ai: NonNullable<Env["AI"]>, model: string): Provider {
       if (typeof response === "string" && response) return response;
       if (response && typeof response === "object") return JSON.stringify(response);
       throw new ProviderError("workers-ai", 502, "empty reply");
+    },
+    async *chat(system, messages, signal) {
+      let stream: unknown;
+      try {
+        stream = await ai.run(model, {
+          messages: [{ role: "system", content: system }, ...messages],
+          temperature: 0.3,
+          max_tokens: MAX_OUTPUT_TOKENS,
+          stream: true,
+        });
+      } catch (e) {
+        const msg = String((e as Error)?.message ?? e);
+        throw new ProviderError("workers-ai", /limit|quota|capacity|3036|3040/i.test(msg) ? 429 : 502, msg.slice(0, 200));
+      }
+      if (!(stream instanceof ReadableStream)) throw new ProviderError("workers-ai", 502, "no stream");
+      if (signal.aborted) throw new ProviderError("workers-ai", 504, "timeout");
+      for await (const data of sseData(stream as ReadableStream<Uint8Array>)) {
+        if (signal.aborted) throw new ProviderError("workers-ai", 504, "timeout");
+        if (data === "[DONE]") break;
+        let piece: unknown;
+        try {
+          piece = (JSON.parse(data) as { response?: unknown }).response;
+        } catch {
+          continue;
+        }
+        if (typeof piece === "string" && piece) yield piece;
+      }
     },
   };
 }

@@ -15,11 +15,14 @@ allowance), Mistral's free "Experiment" plan, and the free tiers of Groq, Cerebr
 |---|---|
 | `GET /health` | Returns `{"ok":true}`. Use it to check the server is up. |
 | `POST /ai/edit` | Needs `Authorization: Bearer <Firebase ID token>`. Body: `format` (`text`, `paragraphs` or `table`), `instruction`, and the content. |
+| `POST /ai/chat` | The app's AI side chat. Same login. Body: `messages` (the conversation, newest last), `file` (the content, same shapes as above), `canEdit`, `fileName`, `language`. Answers as a stream (Server-Sent Events): `start`, many `delta` pieces of text, then `edit` (a checked change to the whole file) or `edit_failed`, and `done` — or `error`. |
 
 Providers are tried in order: **Mistral → Groq → Cerebras → Gemini → OpenRouter → Cloudflare Workers AI**.
 Each gets 30 seconds. A provider without a key is skipped (Gemini also needs `GEMINI_ENABLED = "true"`).
 Workers AI needs no key: it runs in your Cloudflare account, so it is the last safety net.
 A provider that answers "rate limit reached" (HTTP 429) moves to the back of the line for up to 10 minutes.
+For the chat, the next provider is tried only until the first piece of the answer arrives (an answer is never
+mixed from two providers); if it then breaks off, the app shows "The answer was cut off" with a Try again button.
 `GET /health` lists the providers that are set up. If all fail the app shows "The AI is busy".
 
 Errors: `400` bad request, `401` not signed in / expired token, `403` e-mail not confirmed, `413` too large,
