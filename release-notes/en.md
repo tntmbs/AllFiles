@@ -1,6 +1,12 @@
-More editing:
-- Text files: Markdown toolbar (bold, headings, lists, links, tables), preview while editing, go to line, JSON check/tidy/compact, change encoding and line breaks.
-- CSV: undo/redo, sort, filter, find & replace, move rows and columns, header row and separator settings.
-- Hex editor: change, insert and delete bytes, with undo, go to and find.
-- Contacts (.vcf) and calendars (.ics) can now be edited: add, change and delete.
-- Every save is read back and checked; if something went wrong the original file is restored.
+New in this version:
+- AI side chat: ask about the open file, answers appear as they're written, preview the AI's edits before applying them, voice typing.
+- Word: tables, headings, find & replace. .doc, .odt and .rtf save as a Word copy.
+- Excel: formulas recalculate as you type, column menu, add/rename/delete sheets. .ods saves as an Excel copy.
+- PowerPoint: edit text, tables and notes; move, duplicate, delete and add slides. .ppt and .odp save as a PowerPoint copy.
+- PDF: rotate, move, duplicate and delete pages, add blank pages, add text and pictures.
+- Images: filters, adjustments, drawing, text and resize, saved as a JPG/PNG/WEBP copy.
+- ZIP files: rename, delete, add files and new folders. Other archives save as a ZIP copy.
+- Databases (SQLite, Access): edit cells, add and delete rows. Access files now open.
+- EPUB books: edit the title, author, language and chapter text.
+- MIDI: transpose, tempo and note volume, with a preview.
+- Audio and video: trim and save a new copy.
