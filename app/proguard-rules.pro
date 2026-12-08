@@ -52,3 +52,9 @@
 # ---------------------------------------------------------------- PDF fragments created by name
 -keep class com.allfiles.app.ui.viewers.pdf.PlainPdfFragment { <init>(); }
 -keep class com.allfiles.app.ui.viewers.pdf.EditPdfFragment { <init>(); }
+
+# ---------------------------------------------------------------- PdfBox-Android (PDF pages, text, pictures)
+-dontwarn com.gemalto.jp2.**
+-dontwarn com.tom_roush.pdfbox.filter.JPXFilter
+-keep class com.tom_roush.pdfbox.** { *; }
+-keep class com.tom_roush.fontbox.** { *; }

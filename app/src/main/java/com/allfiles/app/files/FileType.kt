@@ -91,6 +91,6 @@ data class FileType(
     val canPrint: Boolean get() = kind.printable
 
     companion object {
-        val EDITABLE_IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "bmp", "heic")
+        val EDITABLE_IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "bmp", "heic", "heif", "gif", "ico", "dng")
     }
 }

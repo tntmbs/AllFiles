@@ -44,6 +44,18 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.fragment.compose.AndroidFragment
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import android.widget.Toast
+import com.allfiles.app.appContainer
+import com.allfiles.app.files.pdf.PdfPages
+import com.allfiles.app.files.pdf.PdfProtectedException
+import kotlinx.coroutines.launch
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -206,6 +218,62 @@ class PdfDocViewModel(app: Application, val file: OpenedFile) : AndroidViewModel
     private var dirtyState by mutableStateOf(false)
     private var pendingWrite: CompletableDeferred<PdfWriteHandle>? = null
 
+    /** Which editor is in use: drawing / forms (androidx.pdf) or pages, text and pictures (PdfBox). */
+    var mode by mutableStateOf(PdfEditMode.DRAW)
+        private set
+    var pages by mutableStateOf<PdfPagesState?>(null)
+        private set
+    var pagesLoading by mutableStateOf(false)
+        private set
+    /** Why the page editor couldn't open this file (a string resource), or null. */
+    var pagesError by mutableStateOf<Int?>(null)
+        private set
+
+    /** Drawing needs androidx.pdf's editor on this phone. */
+    val canDraw: Boolean get() = !useFallback && editSupported && editFragment != null
+
+    private fun openPages() {
+        if (pages != null || pagesLoading) return
+        pagesLoading = true
+        pagesError = null
+        viewModelScope.launch {
+            try {
+                val app = getApplication<Application>()
+                val bytes = withContext(Dispatchers.IO) { app.appContainer.fileAccess.readAll(file.readUri, MAX_PDF_EDIT_BYTES) }
+                pages = PdfPagesState.open(app, viewModelScope, bytes)
+            } catch (e: PdfProtectedException) {
+                pagesError = R.string.pdf_protected
+            } catch (e: Throwable) {
+                Log.w("AllFiles-PDF", "Couldn't open the PDF for page editing", e)
+                pagesError = R.string.pdf_pages_open_error
+            } finally {
+                pagesLoading = false
+            }
+        }
+    }
+
+    private fun closePages() {
+        pages?.close()
+        pages = null
+        pagesError = null
+    }
+
+    /** Switches editor. Returns false when there are unsaved changes (save or discard them first). */
+    fun selectMode(m: PdfEditMode): Boolean {
+        if (m == mode) return true
+        if (isDirty) return false
+        if (m == PdfEditMode.DRAW && !canDraw) return false
+        mode = m
+        if (m == PdfEditMode.PAGES) {
+            runCatching { editFragment?.isEditModeEnabled = false }
+            openPages()
+        } else {
+            closePages()
+            runCatching { editFragment?.isEditModeEnabled = true }
+        }
+        return true
+    }
+
     override fun onLoaded() {
         loaded = true
     }
@@ -240,29 +308,47 @@ class PdfDocViewModel(app: Application, val file: OpenedFile) : AndroidViewModel
     suspend fun watchDirty() {
         while (true) {
             val f = editFragment
-            dirtyState = editingState && f != null && runCatching { f.hasUnsavedChanges }.getOrDefault(false)
+            dirtyState = editingState && mode == PdfEditMode.DRAW && f != null && runCatching { f.hasUnsavedChanges }.getOrDefault(false)
             delay(500)
         }
     }
 
     override val canPrintHtml: Boolean get() = false
-    override val canEdit: Boolean get() = !useFallback && editSupported && loaded && editFragment != null
+    // Page editing works on every phone (also with the simple viewer); drawing only where androidx.pdf allows it.
+    override val canEdit: Boolean get() = loaded || useFallback
     override val isEditing: Boolean get() = editingState
-    override val isDirty: Boolean get() = dirtyState
+    override val isDirty: Boolean
+        get() = editingState && if (mode == PdfEditMode.PAGES) pages?.dirty == true else dirtyState
 
     override fun startEditing() {
-        val f = editFragment ?: return
-        runCatching { f.isEditModeEnabled = true }.onSuccess { editingState = true }
+        if (!canEdit) return
+        editingState = true
+        if (canDraw) {
+            mode = PdfEditMode.DRAW
+            runCatching { editFragment?.isEditModeEnabled = true }.onFailure { mode = PdfEditMode.PAGES; openPages() }
+        } else {
+            mode = PdfEditMode.PAGES
+            openPages()
+        }
     }
 
     override fun discardChanges() {
         editingState = false
         dirtyState = false
+        closePages()
         loaded = false
         fragmentKey++ // a new fragment reloads the file without the drafts
     }
 
+    override suspend fun verify(bytes: ByteArray): Int? {
+        if (mode != PdfEditMode.PAGES) return null
+        val want = pages?.pageCount ?: return null
+        val ok = withContext(Dispatchers.Default) { runCatching { PdfPages.pageCount(bytes) == want }.getOrDefault(false) }
+        return if (ok) null else R.string.error_save_check_format
+    }
+
     override suspend fun serialize(): ByteArray {
+        if (mode == PdfEditMode.PAGES) return pages?.takeIf { !it.busy }?.bytes ?: throw IllegalStateException()
         val f = editFragment ?: throw IllegalStateException()
         val deferred = CompletableDeferred<PdfWriteHandle>()
         pendingWrite = deferred
@@ -289,11 +375,13 @@ class PdfDocViewModel(app: Application, val file: OpenedFile) : AndroidViewModel
     override fun markSaved() {
         editingState = false
         dirtyState = false
+        closePages()
         loaded = false
         fragmentKey++ // show the saved file
     }
 
     override fun onCleared() {
+        pages?.close()
         editFragment?.callbacks = null
         (plainFragment as? PlainPdfFragment)?.callbacks = null
     }
@@ -323,20 +411,14 @@ fun PdfViewer(file: OpenedFile, onHost: (DocumentHost?) -> Unit) {
             vm.slow = true
         }
     }
+    val pagesMode = vm.isEditing && vm.mode == PdfEditMode.PAGES
     if (vm.useFallback) {
-        SimplePdfViewer(file.readUri)
+        if (pagesMode) Column(Modifier.fillMaxSize()) { EditBar(vm); PagesArea(vm, Modifier.weight(1f).fillMaxWidth()) }
+        else key(vm.fragmentKey) { SimplePdfViewer(file.readUri) }
         return
     }
     Column(Modifier.fillMaxSize()) {
-        if (vm.isEditing) {
-            Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    stringResource(R.string.af_pdf_edit_note),
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                )
-            }
-        }
+        if (vm.isEditing) EditBar(vm)
         Box(Modifier.weight(1f).fillMaxWidth()) {
             key(vm.fragmentKey) {
                 if (vm.editSupported) {
@@ -382,6 +464,47 @@ fun PdfViewer(file: OpenedFile, onHost: (DocumentHost?) -> Unit) {
                     modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
                 ) { Icon(Icons.Filled.Search, contentDescription = stringResource(R.string.action_find)) }
             }
+            // The page editor covers the viewer (which stays loaded, so switching back to drawing is quick).
+            if (pagesMode) PagesArea(vm, Modifier.fillMaxSize())
         }
+    }
+}
+
+enum class PdfEditMode { DRAW, PAGES }
+
+/** The note above the editor, with the choice between drawing and page editing. */
+@Composable
+private fun EditBar(vm: PdfDocViewModel) {
+    val context = LocalContext.current
+    Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+            if (vm.canDraw) {
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(PdfEditMode.DRAW to R.string.pdf_mode_draw, PdfEditMode.PAGES to R.string.pdf_mode_pages).forEach { (m, label) ->
+                        FilterChip(
+                            selected = vm.mode == m,
+                            onClick = { if (!vm.selectMode(m)) Toast.makeText(context, R.string.pdf_save_first, Toast.LENGTH_LONG).show() },
+                            label = { Text(stringResource(label)) },
+                        )
+                    }
+                }
+            }
+            Text(
+                stringResource(if (vm.mode == PdfEditMode.PAGES) R.string.pdf_pages_note else R.string.af_pdf_edit_note),
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+    }
+}
+
+@Composable
+private fun PagesArea(vm: PdfDocViewModel, modifier: Modifier) {
+    val state = vm.pages
+    when {
+        state != null -> PdfPagesEditor(state, modifier)
+        vm.pagesError != null -> Box(modifier.background(MaterialTheme.colorScheme.surface).padding(32.dp), contentAlignment = Alignment.Center) {
+            Text(stringResource(vm.pagesError!!), style = MaterialTheme.typography.bodyLarge)
+        }
+        else -> Box(modifier.background(MaterialTheme.colorScheme.surface), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
     }
 }

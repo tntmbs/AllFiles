@@ -141,6 +141,8 @@ dependencies {
     // Documents (Phase 2)
     implementation(libs.androidx.pdf.viewer.fragment)
     implementation(libs.androidx.pdf.ink)
+    // Page editing, text and pictures on PDFs (Apache 2.0)
+    implementation(libs.pdfbox.android)
     implementation(libs.androidx.fragment.compose)
     // Apache POI 6, shaded for Android by poi-on-android (see tools/build-poi.ps1)
     implementation(files("libs/poi-android-6.0.0.jar"))

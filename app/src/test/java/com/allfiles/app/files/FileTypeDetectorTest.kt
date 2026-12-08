@@ -85,7 +85,8 @@ class FileTypeDetectorTest {
     @Test fun imageEditOnlyForSomeFormats() {
         assertTrue(detect("a.jpg").canEdit)
         assertTrue(detect("a.png").canEdit)
-        assertFalse(detect("a.gif").canEdit)
+        // GIF, ICO and DNG are edited as a JPG/PNG/WebP copy (animated pictures become still).
+        assertTrue(detect("a.gif").canEdit)
         assertFalse(detect("a.svg").canEdit)
         assertTrue(detect("a.png").canPrint)
     }

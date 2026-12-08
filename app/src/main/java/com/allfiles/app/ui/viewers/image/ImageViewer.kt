@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -74,6 +75,30 @@ import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import com.allfiles.app.R
 import com.allfiles.app.files.image.CropRect
+import com.allfiles.app.files.image.FilterKind
+import com.allfiles.app.files.image.PenStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material.icons.filled.Brush
+import androidx.compose.material.icons.filled.PhotoSizeSelectLarge
+import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextDirection
 import com.allfiles.app.files.image.ImageFormat
 import com.allfiles.app.files.image.ImageOp
 import com.allfiles.app.files.image.ImageOps
@@ -88,6 +113,7 @@ private const val MAX_EDIT_PIXELS = 24_000_000L
 
 class ImageDocViewModel(app: Application, private val file: OpenedFile) : AndroidViewModel(app), DocumentHost {
     private val originalFormat = ImageFormat.forExtension(file.type.extension)
+    val fileExtension: String get() = file.type.extension
 
     /** Bumped after saving so the viewer reloads the picture instead of showing the cached one. */
     var version by mutableIntStateOf(0)
@@ -104,6 +130,20 @@ class ImageDocViewModel(app: Application, private val file: OpenedFile) : Androi
     var format by mutableStateOf(originalFormat ?: ImageFormat.JPG)
     var cropping by mutableStateOf(false)
     var crop by mutableStateOf(CropRect.FULL)
+    /** The tool in use (besides crop): adjust sliders, pen, or placing text. */
+    var tool by mutableStateOf(ImageTool.NONE)
+    /** Sliders of the Adjust tool, shown live on the preview until applied. */
+    var adjust by mutableStateOf(ImageOp.Adjust(0, 0, 0))
+    /** Pen strokes being drawn (added as one step when the pen is put away). */
+    val strokes = mutableStateListOf<PenStroke>()
+    var penColor by mutableIntStateOf(PEN_COLORS[0])
+    var penWidth by mutableFloatStateOf(PEN_WIDTHS[1])
+    var highlighter by mutableStateOf(false)
+    /** Text waiting for a tap on the picture. */
+    var pendingText by mutableStateOf<ImageOp.Text?>(null)
+    /** The file is an animated picture: saving keeps only the first frame, so it's always saved as a copy. */
+    var animated by mutableStateOf(false)
+        private set
 
     private var base: Bitmap? = null
     private val ops = ArrayList<ImageOp>()
@@ -129,6 +169,35 @@ class ImageDocViewModel(app: Application, private val file: OpenedFile) : Androi
         render()
     }
 
+    val canUndo: Boolean get() = opCount > 0
+
+    fun undo() {
+        if (ops.isEmpty()) return
+        ops.removeAt(ops.size - 1)
+        opCount = ops.size
+        render()
+    }
+
+    fun finishDrawing() {
+        if (strokes.isNotEmpty()) add(ImageOp.Draw(strokes.toList()))
+        strokes.clear()
+        tool = ImageTool.NONE
+    }
+
+    fun applyAdjust() {
+        val a = adjust
+        adjust = ImageOp.Adjust(0, 0, 0)
+        tool = ImageTool.NONE
+        if (a.brightness != 0 || a.contrast != 0 || a.saturation != 0) add(a)
+    }
+
+    fun placeText(x: Float, y: Float) {
+        val t = pendingText ?: return
+        pendingText = null
+        tool = ImageTool.NONE
+        add(t.copy(x = x, y = y))
+    }
+
     fun applyCrop() {
         cropping = false
         if (!crop.isFull) add(ImageOp.Crop(crop))
@@ -149,7 +218,7 @@ class ImageDocViewModel(app: Application, private val file: OpenedFile) : Androi
     override val canEdit: Boolean get() = file.type.canEdit
     override val isEditing: Boolean get() = editingState
     override val isDirty: Boolean get() = editingState && (opCount > 0 || format != originalFormat)
-    override val canOverwrite: Boolean get() = format == originalFormat
+    override val canOverwrite: Boolean get() = format == originalFormat && !animated
 
     override fun copyTarget(name: String, mime: String?): Pair<String, String> {
         val stem = if ('.' in name) name.substringBeforeLast('.') else name
@@ -165,6 +234,14 @@ class ImageDocViewModel(app: Application, private val file: OpenedFile) : Androi
                 val b = decode()
                 base = b
                 preview = b
+                if (file.type.extension in setOf("gif", "webp", "heif", "heic", "avif")) {
+                    animated = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val src = ImageDecoder.createSource(getApplication<Application>().contentResolver, file.readUri)
+                            ImageDecoder.decodeDrawable(src) is android.graphics.drawable.AnimatedImageDrawable
+                        }.getOrDefault(false)
+                    }
+                }
             } catch (e: Throwable) {
                 errorRes = R.string.error_image_edit
                 editingState = false
@@ -177,6 +254,11 @@ class ImageDocViewModel(app: Application, private val file: OpenedFile) : Androi
     override fun discardChanges() {
         editingState = false
         cropping = false
+        tool = ImageTool.NONE
+        strokes.clear()
+        pendingText = null
+        adjust = ImageOp.Adjust(0, 0, 0)
+        animated = false
         ops.clear()
         opCount = 0
         format = originalFormat ?: ImageFormat.JPG
@@ -187,8 +269,33 @@ class ImageDocViewModel(app: Application, private val file: OpenedFile) : Androi
 
     override suspend fun serialize(): ByteArray {
         val p = preview ?: throw IllegalStateException()
-        return withContext(Dispatchers.Default) { ImageOps.encode(p, format) }
+        val bytes = withContext(Dispatchers.Default) { ImageOps.encode(p, format) }
+        return if (format == ImageFormat.JPG) withContext(Dispatchers.IO) { keepExif(bytes) } else bytes
     }
+
+    /**
+     * Copies the photo details (date, camera, place...) from the original into the new JPG. The orientation tag
+     * isn't copied: the picture is already saved the right way up.
+     */
+    private fun keepExif(jpg: ByteArray): ByteArray = runCatching {
+        val app = getApplication<Application>()
+        val old = app.contentResolver.openInputStream(file.readUri)!!.use { ExifInterface(it) }
+        val temp = java.io.File(app.cacheDir, "exif-${System.nanoTime()}.jpg")
+        try {
+            temp.writeBytes(jpg)
+            val exif = ExifInterface(temp)
+            var any = false
+            for (tag in EXIF_KEEP) {
+                old.getAttribute(tag)?.let { exif.setAttribute(tag, it); any = true }
+            }
+            if (!any) return@runCatching jpg
+            exif.setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL.toString())
+            exif.saveAttributes()
+            temp.readBytes()
+        } finally {
+            temp.delete()
+        }
+    }.getOrElse { jpg }
 
     override fun markSaved() {
         discardChanges()
@@ -197,8 +304,25 @@ class ImageDocViewModel(app: Application, private val file: OpenedFile) : Androi
 
     companion object {
         fun factory(app: Application, file: OpenedFile) = viewModelFactory { initializer { ImageDocViewModel(app, file) } }
+
+        private val EXIF_KEEP = listOf(
+            ExifInterface.TAG_DATETIME, ExifInterface.TAG_DATETIME_ORIGINAL, ExifInterface.TAG_DATETIME_DIGITIZED,
+            ExifInterface.TAG_OFFSET_TIME, ExifInterface.TAG_OFFSET_TIME_ORIGINAL,
+            ExifInterface.TAG_MAKE, ExifInterface.TAG_MODEL, ExifInterface.TAG_LENS_MODEL,
+            ExifInterface.TAG_EXPOSURE_TIME, ExifInterface.TAG_F_NUMBER, ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY,
+            ExifInterface.TAG_FOCAL_LENGTH, ExifInterface.TAG_FLASH, ExifInterface.TAG_WHITE_BALANCE,
+            ExifInterface.TAG_GPS_LATITUDE, ExifInterface.TAG_GPS_LATITUDE_REF, ExifInterface.TAG_GPS_LONGITUDE,
+            ExifInterface.TAG_GPS_LONGITUDE_REF, ExifInterface.TAG_GPS_ALTITUDE, ExifInterface.TAG_GPS_ALTITUDE_REF,
+            ExifInterface.TAG_GPS_TIMESTAMP, ExifInterface.TAG_GPS_DATESTAMP,
+            ExifInterface.TAG_ARTIST, ExifInterface.TAG_COPYRIGHT, ExifInterface.TAG_IMAGE_DESCRIPTION, ExifInterface.TAG_USER_COMMENT,
+        )
     }
 }
+
+enum class ImageTool { NONE, ADJUST, DRAW, TEXT }
+
+private val PEN_COLORS = listOf(0xFFE53935.toInt(), 0xFFFFEB3B.toInt(), 0xFF43A047.toInt(), 0xFF1E88E5.toInt(), 0xFF000000.toInt(), 0xFFFFFFFF.toInt())
+private val PEN_WIDTHS = listOf(0.005f, 0.012f, 0.025f)
 
 @Composable
 fun ImageViewer(file: OpenedFile, onHost: (DocumentHost?) -> Unit) {
@@ -313,10 +437,22 @@ private fun ExifDialog(file: OpenedFile, onDismiss: () -> Unit) {
 @Composable
 private fun ImageEditor(vm: ImageDocViewModel) {
     val preview = vm.preview
+    var resizeDialog by remember { mutableStateOf(false) }
+    var textDialog by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
-        if (vm.downscaled) {
+        val note = when {
+            vm.animated -> R.string.image_animated_note
+            vm.downscaled -> R.string.image_downscaled
+            else -> null
+        }
+        if (note != null) {
             Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.image_downscaled), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(10.dp))
+                Text(stringResource(note), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(10.dp))
+            }
+        }
+        if (vm.tool == ImageTool.TEXT) {
+            Surface(color = MaterialTheme.colorScheme.tertiaryContainer, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.image_text_place_hint), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(10.dp))
             }
         }
         Box(Modifier.weight(1f).fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
@@ -324,37 +460,246 @@ private fun ImageEditor(vm: ImageDocViewModel) {
                 vm.errorRes != null -> Text(stringResource(vm.errorRes!!))
                 vm.loadingEdit || preview == null -> CircularProgressIndicator()
                 vm.cropping -> CropView(preview, vm.crop) { vm.crop = it }
-                else -> Image(preview.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+                else -> EditCanvas(vm, preview)
             }
         }
         HorizontalDivider()
-        if (vm.cropping) {
-            Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-                TextButton(onClick = { vm.cropping = false; vm.crop = CropRect.FULL }) {
-                    Icon(Icons.Filled.Close, null); Text(stringResource(R.string.action_cancel))
+        when {
+            vm.cropping -> ConfirmRow(onCancel = { vm.cropping = false; vm.crop = CropRect.FULL }, onApply = { vm.applyCrop() }, applyLabel = R.string.image_apply_crop)
+            vm.tool == ImageTool.ADJUST -> AdjustPanel(vm)
+            vm.tool == ImageTool.DRAW -> PenPanel(vm)
+            vm.tool == ImageTool.TEXT -> ConfirmRow(onCancel = { vm.pendingText = null; vm.tool = ImageTool.NONE }, onApply = null)
+            else -> {
+                val ready = preview != null && !vm.loadingEdit
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp, vertical = 2.dp)) {
+                    ImgTool(Icons.AutoMirrored.Filled.Undo, R.string.action_undo, vm.canUndo) { vm.undo() }
+                    ImgTool(Icons.AutoMirrored.Filled.RotateLeft, R.string.image_rotate_left, ready) { vm.add(ImageOp.Rotate(-90)) }
+                    ImgTool(Icons.AutoMirrored.Filled.RotateRight, R.string.image_rotate_right, ready) { vm.add(ImageOp.Rotate(90)) }
+                    ImgTool(Icons.Filled.Flip, R.string.image_flip_h, ready) { vm.add(ImageOp.FlipHorizontal) }
+                    ImgTool(Icons.Filled.Flip, R.string.image_flip_v, ready, rotateIcon = true) { vm.add(ImageOp.FlipVertical) }
+                    ImgTool(Icons.Filled.Crop, R.string.image_crop, ready) { vm.cropping = true }
+                    ImgTool(Icons.Filled.PhotoSizeSelectLarge, R.string.image_resize, ready) { resizeDialog = true }
+                    ImgTool(Icons.Filled.Tune, R.string.image_adjust, ready) { vm.tool = ImageTool.ADJUST }
+                    ImgTool(Icons.Filled.Brush, R.string.image_draw, ready) { vm.tool = ImageTool.DRAW }
+                    ImgTool(Icons.Filled.TextFields, R.string.image_text, ready) { textDialog = true }
                 }
-                TextButton(onClick = { vm.applyCrop() }) {
-                    Icon(Icons.Filled.Check, null); Text(stringResource(R.string.image_apply_crop))
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.AutoFixHigh, contentDescription = stringResource(R.string.image_filters), modifier = Modifier.size(20.dp))
+                    listOf(
+                        FilterKind.GRAYSCALE to R.string.image_filter_gray, FilterKind.SEPIA to R.string.image_filter_sepia,
+                        FilterKind.WARM to R.string.image_filter_warm, FilterKind.COOL to R.string.image_filter_cool,
+                        FilterKind.INVERT to R.string.image_filter_invert,
+                    ).forEach { (k, label) ->
+                        FilterChip(selected = false, enabled = ready, onClick = { vm.add(ImageOp.Filter(k)) }, label = { Text(stringResource(label)) })
+                    }
                 }
-            }
-        } else {
-            Row(Modifier.fillMaxWidth().padding(4.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-                IconButton(onClick = { vm.add(ImageOp.Rotate(-90)) }) { Icon(Icons.AutoMirrored.Filled.RotateLeft, stringResource(R.string.image_rotate_left)) }
-                IconButton(onClick = { vm.add(ImageOp.Rotate(90)) }) { Icon(Icons.AutoMirrored.Filled.RotateRight, stringResource(R.string.image_rotate_right)) }
-                IconButton(onClick = { vm.add(ImageOp.FlipHorizontal) }) { Icon(Icons.Filled.Flip, stringResource(R.string.image_flip_h)) }
-                IconButton(onClick = { vm.add(ImageOp.FlipVertical) }) {
-                    Icon(Icons.Filled.Flip, stringResource(R.string.image_flip_v), Modifier.graphicsLayer { rotationZ = 90f })
-                }
-                IconButton(onClick = { vm.cropping = true }, enabled = preview != null) { Icon(Icons.Filled.Crop, stringResource(R.string.image_crop)) }
-            }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.image_save_as), style = MaterialTheme.typography.labelLarge)
-                listOf(ImageFormat.JPG, ImageFormat.PNG, ImageFormat.WEBP).forEach { f ->
-                    FilterChip(selected = vm.format == f, onClick = { vm.format = f }, label = { Text(f.extension.uppercase()) })
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.image_save_as), style = MaterialTheme.typography.labelLarge)
+                    val formats = listOf(ImageFormat.JPG, ImageFormat.PNG, ImageFormat.WEBP) + if (vm.format == ImageFormat.BMP || ImageFormat.forExtension(vm.fileExtension) == ImageFormat.BMP) listOf(ImageFormat.BMP) else emptyList()
+                    formats.forEach { f ->
+                        FilterChip(selected = vm.format == f, onClick = { vm.format = f }, label = { Text(f.extension.uppercase()) })
+                    }
                 }
             }
         }
     }
+    if (resizeDialog && preview != null) ResizeDialog(preview.width, preview.height, onDismiss = { resizeDialog = false }) { vm.add(ImageOp.Resize(it)); resizeDialog = false }
+    if (textDialog) TextDialog(onDismiss = { textDialog = false }) { vm.pendingText = it; vm.tool = ImageTool.TEXT; textDialog = false }
+}
+
+@Composable
+private fun ImgTool(icon: ImageVector, label: Int, enabled: Boolean, rotateIcon: Boolean = false, onClick: () -> Unit) {
+    Column(
+        Modifier.clickable(enabled = enabled, onClick = onClick).padding(horizontal = 8.dp, vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        val tint = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+        Icon(icon, contentDescription = null, tint = tint, modifier = if (rotateIcon) Modifier.graphicsLayer { rotationZ = 90f } else Modifier)
+        Text(stringResource(label), style = MaterialTheme.typography.labelSmall, color = tint, maxLines = 1)
+    }
+}
+
+@Composable
+private fun ConfirmRow(onCancel: () -> Unit, onApply: (() -> Unit)?, applyLabel: Int = R.string.image_apply) {
+    Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+        TextButton(onClick = onCancel) { Icon(Icons.Filled.Close, null); Text(stringResource(R.string.action_cancel)) }
+        if (onApply != null) TextButton(onClick = onApply) { Icon(Icons.Filled.Check, null); Text(stringResource(applyLabel)) }
+    }
+}
+
+/** The picture fitted into the space, with the pen, text placing and the Adjust preview. */
+@Composable
+private fun EditCanvas(vm: ImageDocViewModel, bitmap: Bitmap) {
+    val ratio = bitmap.width.toFloat() / bitmap.height
+    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        val wide = constraints.maxWidth / ratio <= constraints.maxHeight
+        val image = remember(bitmap) { bitmap.asImageBitmap() }
+        val filter = if (vm.tool == ImageTool.ADJUST) ImageOps.adjustMatrix(vm.adjust)?.let { ColorFilter.colorMatrix(androidx.compose.ui.graphics.ColorMatrix(it.array)) } else null
+        Box(
+            (if (wide) Modifier.fillMaxWidth() else Modifier.fillMaxHeight())
+                .aspectRatio(ratio, matchHeightConstraintsFirst = !wide),
+        ) {
+            Image(image, contentDescription = null, contentScale = ContentScale.FillBounds, colorFilter = filter, modifier = Modifier.fillMaxSize())
+            when (vm.tool) {
+                ImageTool.DRAW -> PenLayer(vm)
+                ImageTool.TEXT -> Box(
+                    Modifier.fillMaxSize().pointerInput(Unit) {
+                        detectTapGestures { p -> vm.placeText(p.x / size.width, p.y / size.height) }
+                    },
+                )
+                else -> {}
+            }
+        }
+    }
+}
+
+
+/** Draws pen strokes with a finger; they're kept in fractions of the picture's size. */
+@Composable
+private fun PenLayer(vm: ImageDocViewModel) {
+    val current = remember { mutableStateListOf<Pair<Float, Float>>() }
+    Canvas(
+        Modifier.fillMaxSize().pointerInput(vm.penColor, vm.penWidth, vm.highlighter) {
+            detectDragGestures(
+                onDragStart = { p -> current.clear(); current.add(p.x / size.width to p.y / size.height) },
+                onDragEnd = {
+                    if (current.isNotEmpty()) vm.strokes.add(PenStroke(current.toList(), vm.penColor, vm.penWidth, vm.highlighter))
+                    current.clear()
+                },
+                onDragCancel = { current.clear() },
+            ) { change, _ ->
+                change.consume()
+                current.add(change.position.x / size.width to change.position.y / size.height)
+            }
+        },
+    ) {
+        val side = minOf(size.width, size.height)
+        fun stroke(points: List<Pair<Float, Float>>, color: Int, width: Float, hl: Boolean) {
+            if (points.isEmpty()) return
+            val path = Path()
+            path.moveTo(points[0].first * size.width, points[0].second * size.height)
+            points.drop(1).forEach { (x, y) -> path.lineTo(x * size.width, y * size.height) }
+            drawPath(
+                path,
+                Color(color).copy(alpha = if (hl) 0.4f else 1f),
+                style = Stroke(width = (width * side).coerceAtLeast(1f), cap = if (hl) StrokeCap.Square else StrokeCap.Round, join = StrokeJoin.Round),
+            )
+        }
+        vm.strokes.forEach { stroke(it.points, it.color, it.width, it.highlighter) }
+        stroke(current, vm.penColor, vm.penWidth, vm.highlighter)
+    }
+}
+
+@Composable
+private fun ColorDots(selected: Int, onPick: (Int) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        PEN_COLORS.forEach { c ->
+            Box(
+                Modifier.size(30.dp)
+                    .background(Color(c), CircleShape)
+                    .border(if (c == selected) 3.dp else 1.dp, MaterialTheme.colorScheme.outline, CircleShape)
+                    .clickable { onPick(c) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun PenPanel(vm: ImageDocViewModel) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ColorDots(vm.penColor) { vm.penColor = it }
+        }
+        Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(R.string.image_pen_thin, R.string.image_pen_medium, R.string.image_pen_thick).forEachIndexed { i, label ->
+                FilterChip(selected = vm.penWidth == PEN_WIDTHS[i], onClick = { vm.penWidth = PEN_WIDTHS[i] }, label = { Text(stringResource(label)) })
+            }
+            FilterChip(selected = vm.highlighter, onClick = { vm.highlighter = !vm.highlighter }, label = { Text(stringResource(R.string.image_highlighter)) })
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            TextButton(enabled = vm.strokes.isNotEmpty(), onClick = { vm.strokes.removeAt(vm.strokes.size - 1) }) {
+                Icon(Icons.AutoMirrored.Filled.Undo, null); Text(stringResource(R.string.action_undo))
+            }
+            TextButton(onClick = { vm.strokes.clear(); vm.tool = ImageTool.NONE }) { Icon(Icons.Filled.Close, null); Text(stringResource(R.string.action_cancel)) }
+            TextButton(onClick = { vm.finishDrawing() }) { Icon(Icons.Filled.Check, null); Text(stringResource(R.string.image_apply)) }
+        }
+    }
+}
+
+@Composable
+private fun AdjustPanel(vm: ImageDocViewModel) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+        @Composable
+        fun slider(label: Int, value: Int, onChange: (Int) -> Unit) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(label), style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(0.35f))
+                Slider(value = value.toFloat(), onValueChange = { onChange(it.toInt()) }, valueRange = -100f..100f, modifier = Modifier.weight(0.65f))
+            }
+        }
+        val a = vm.adjust
+        slider(R.string.image_brightness, a.brightness) { vm.adjust = a.copy(brightness = it) }
+        slider(R.string.image_contrast, a.contrast) { vm.adjust = vm.adjust.copy(contrast = it) }
+        slider(R.string.image_saturation, a.saturation) { vm.adjust = vm.adjust.copy(saturation = it) }
+        ConfirmRow(onCancel = { vm.adjust = ImageOp.Adjust(0, 0, 0); vm.tool = ImageTool.NONE }, onApply = { vm.applyAdjust() })
+    }
+}
+
+@Composable
+private fun ResizeDialog(width: Int, height: Int, onDismiss: () -> Unit, onDone: (Int) -> Unit) {
+    var percent by remember { mutableIntStateOf(50) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.image_resize)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(25, 50, 75, 150, 200).forEach { p ->
+                        FilterChip(selected = percent == p, onClick = { percent = p }, label = { Text("$p%") })
+                    }
+                }
+                Text(stringResource(R.string.image_new_size, width * percent / 100, height * percent / 100), style = MaterialTheme.typography.bodyMedium)
+            }
+        },
+        confirmButton = { TextButton(onClick = { onDone(percent) }) { Text(stringResource(R.string.image_apply)) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } },
+    )
+}
+
+@Composable
+private fun TextDialog(onDismiss: () -> Unit, onDone: (ImageOp.Text) -> Unit) {
+    var text by remember { mutableStateOf("") }
+    var size by remember { mutableFloatStateOf(0.06f) }
+    var color by remember { mutableIntStateOf(PEN_COLORS[5]) }
+    var background by remember { mutableStateOf(true) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.image_text)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    text, { text = it }, minLines = 2,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Content),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(R.string.image_pen_thin to 0.04f, R.string.image_pen_medium to 0.06f, R.string.image_pen_thick to 0.1f).forEach { (label, v) ->
+                        FilterChip(selected = size == v, onClick = { size = v }, label = { Text(stringResource(label)) })
+                    }
+                }
+                ColorDots(color) { color = it }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(background, { background = it })
+                    Text(stringResource(R.string.image_text_background), style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = text.isNotBlank(), onClick = { onDone(ImageOp.Text(text.trimEnd(), 0.5f, 0.5f, size, color, background)) }) {
+                Text(stringResource(R.string.action_ok))
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } },
+    )
 }
 
 /** Shows the picture with a crop frame; drag a corner to resize it or the middle to move it. */
