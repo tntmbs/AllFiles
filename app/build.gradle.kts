@@ -158,6 +158,7 @@ dependencies {
     implementation(libs.media3.exoplayer.midi)
     implementation(libs.media3.ui)
     implementation(libs.media3.session)
+    implementation(libs.media3.transformer)
     implementation(libs.libarchive)
     implementation(libs.jackcess)
     implementation(libs.commons.logging)

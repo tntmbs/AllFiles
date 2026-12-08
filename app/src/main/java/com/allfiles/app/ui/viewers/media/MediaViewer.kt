@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.CircularProgressIndicator
@@ -24,6 +25,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.allfiles.app.ui.file.CreateDocumentAs
+import com.allfiles.app.ui.file.DocumentHost
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -59,8 +67,21 @@ private val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
  */
 @OptIn(UnstableApi::class)
 @Composable
-fun MediaViewer(file: OpenedFile) {
+fun MediaViewer(file: OpenedFile, onHost: (DocumentHost?) -> Unit, onMessage: (Int) -> Unit) {
     val context = LocalContext.current
+    val app = context.applicationContext as android.app.Application
+    val scope = rememberCoroutineScope()
+    val isMidi = file.type.kind == Kind.MIDI
+    val midi: MidiViewModel? = if (isMidi) viewModel(key = "midi-${file.recent.id}", factory = MidiViewModel.factory(app, file)) else null
+    val trim: TrimViewModel? = if (!isMidi) viewModel(key = "trim-${file.recent.id}", factory = TrimViewModel.factory(app, file)) else null
+    DisposableEffect(midi) {
+        if (midi != null) onHost(midi)
+        onDispose { if (midi != null) onHost(null) }
+    }
+    val saveTrimmed = rememberLauncherForActivityResult(CreateDocumentAs()) { target ->
+        if (target != null) trim?.export(target, onMessage)
+    }
+    var previewing by remember { mutableStateOf(false) }
     var controller by remember { mutableStateOf<MediaController?>(null) }
     var error by remember { mutableStateOf<Int?>(null) }
     var speed by remember { mutableFloatStateOf(1f) }
@@ -101,6 +122,16 @@ fun MediaViewer(file: OpenedFile) {
                 MediaController.releaseFuture(future)
             }
             controller = null
+        }
+    }
+
+    LaunchedEffect(midi?.isEditing, midi?.info) {
+        if (previewing) {
+            previewing = false
+            controller?.run {
+                setMediaItem(MediaItem.Builder().setUri(file.readUri).setMediaMetadata(MediaMetadata.Builder().setTitle(file.facts.name).build()).build())
+                prepare()
+            }
         }
     }
 
@@ -145,7 +176,30 @@ fun MediaViewer(file: OpenedFile) {
                 }
             }
         }
+        if (midi != null && midi.isEditing) {
+            MidiPanel(midi, onPreview = {
+                scope.launch {
+                    val uri = midi.previewFile() ?: return@launch
+                    controller?.run {
+                        setMediaItem(MediaItem.Builder().setUri(uri).setMediaMetadata(MediaMetadata.Builder().setTitle(file.facts.name).build()).build())
+                        prepare()
+                        play()
+                        previewing = true
+                    }
+                }
+            })
+        }
+        if (trim != null && trim.open) {
+            TrimPanel(trim, position = { controller?.currentPosition ?: 0L }, onSave = { saveTrimmed.launch(trim.copyName()) })
+        }
         Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.End) {
+            if (trim != null && !trim.open) {
+                TextButton(onClick = { val d = controller?.duration ?: 0L; if (d > 0) trim.start(d) else onMessage(R.string.trim_not_ready) }, enabled = controller != null && error == null) {
+                    Icon(Icons.Filled.ContentCut, null)
+                    Text(" " + stringResource(R.string.trim_button))
+                }
+                Spacer(Modifier.weight(1f))
+            }
             var open by remember { mutableStateOf(false) }
             Box {
                 TextButton(onClick = { open = true }, enabled = controller != null) {

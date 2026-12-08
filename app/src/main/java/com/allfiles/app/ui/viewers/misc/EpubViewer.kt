@@ -98,6 +98,98 @@ class EpubViewModel(app: Application, private val file: OpenedFile) : AndroidVie
         return "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>${HtmlExport.escape(b.title ?: file.facts.name)}</title></head><body>$body</body></html>"
     }
 
+    // ------------------------------------------------------------------ editing
+
+    private var editingState by mutableStateOf(false)
+
+    /** Book details as they are in the file, and as the user typed them. */
+    var savedMeta by mutableStateOf(com.allfiles.app.files.misc.EpubMeta("", "", ""))
+        private set
+    var meta by mutableStateOf(com.allfiles.app.files.misc.EpubMeta("", "", ""))
+
+    /** Chapters the user changed: path -> the chapter's new XHTML. */
+    var chapterEdits by mutableStateOf<Map<String, String>>(emptyMap())
+        private set
+
+    private var lastSaved: ByteArray? = null
+
+    override val canEdit: Boolean get() = !loading && errorRes == null && book?.opfPath?.isNotEmpty() == true
+    override val isEditing: Boolean get() = editingState
+    override val isDirty: Boolean get() = meta != savedMeta || chapterEdits.isNotEmpty()
+
+    private fun opfText(): String? = book?.let { b -> b.files[b.opfPath]?.toString(Charsets.UTF_8) }
+
+    override fun startEditing() {
+        if (!canEdit) return
+        val m = com.allfiles.app.files.misc.EpubEdit.metadata(opfText() ?: return)
+        savedMeta = m
+        meta = m
+        chapterEdits = emptyMap()
+        editingState = true
+    }
+
+    override fun discardChanges() {
+        meta = savedMeta
+        chapterEdits = emptyMap()
+        editingState = false
+    }
+
+    /** The chapter's XHTML as it is now (with the user's changes). */
+    fun chapterSource(path: String): String =
+        chapterEdits[path] ?: book?.files?.get(path)?.toString(Charsets.UTF_8) ?: ""
+
+    fun setChapterSource(path: String, text: String) {
+        val original = book?.files?.get(path)?.toString(Charsets.UTF_8)
+        chapterEdits = if (text == original) chapterEdits - path else chapterEdits + (path to text)
+    }
+
+    private fun buildFiles(): Map<String, ByteArray> {
+        val b = book ?: throw IllegalStateException("no book")
+        val files = LinkedHashMap(b.files)
+        if (meta != savedMeta) {
+            val opf = opfText() ?: throw IllegalStateException("no opf")
+            files[b.opfPath] = com.allfiles.app.files.misc.EpubEdit.setMetadata(opf, savedMeta, meta).toByteArray(Charsets.UTF_8)
+        }
+        for ((path, text) in chapterEdits) files[path] = text.toByteArray(Charsets.UTF_8)
+        return files
+    }
+
+    override suspend fun serialize(): ByteArray = withContext(Dispatchers.Default) {
+        com.allfiles.app.files.misc.EpubEdit.write(buildFiles()).also { lastSaved = it }
+    }
+
+    /**
+     * Opens the new book again: same chapters, the new details, the changed chapters as typed, and no chapter
+     * that was well-formed XML has become broken (reading apps refuse broken chapters).
+     */
+    override suspend fun verify(bytes: ByteArray): Int? = withContext(Dispatchers.Default) {
+        val b = book ?: return@withContext R.string.error_save_failed
+        for ((path, text) in chapterEdits) {
+            val before = b.files[path]?.toString(Charsets.UTF_8) ?: continue
+            if (com.allfiles.app.files.misc.EpubEdit.wellFormed(before) && !com.allfiles.app.files.misc.EpubEdit.wellFormed(text)) {
+                return@withContext R.string.epub_html_broken
+            }
+        }
+        val back = runCatching { EpubBook.read(bytes) }.getOrNull() ?: return@withContext R.string.error_save_check_format
+        val mimetypeFirst = bytes.size > 38 && String(bytes, 30, 8, Charsets.US_ASCII) == "mimetype"
+        val opf = back.files[back.opfPath]?.toString(Charsets.UTF_8) ?: return@withContext R.string.error_save_check_format
+        val m = com.allfiles.app.files.misc.EpubEdit.metadata(opf)
+        val ok = mimetypeFirst && back.chapters.size == b.chapters.size &&
+            m.title == meta.title.trim() && m.author == meta.author.trim() && m.language == meta.language.trim() &&
+            chapterEdits.all { (path, text) -> back.files[path]?.toString(Charsets.UTF_8) == text }
+        if (ok) null else R.string.error_save_check_format
+    }
+
+    override fun markSaved() {
+        val bytes = lastSaved ?: return
+        val b = runCatching { EpubBook.read(bytes) }.getOrNull() ?: return
+        book = b
+        val m = com.allfiles.app.files.misc.EpubEdit.metadata(b.files[b.opfPath]?.toString(Charsets.UTF_8) ?: "")
+        savedMeta = m
+        meta = m
+        chapterEdits = emptyMap()
+    }
+
     companion object {
         fun factory(app: Application, file: OpenedFile) = viewModelFactory { initializer { EpubViewModel(app, file) } }
     }
@@ -115,6 +207,7 @@ fun EpubViewer(file: OpenedFile, onHost: (DocumentHost?) -> Unit) {
     when {
         vm.loading -> CenteredProgress()
         vm.errorRes != null || book == null -> CenteredMessage(vm.errorRes ?: R.string.error_epub_open)
+        vm.isEditing -> EpubEditor(vm, book)
         else -> Reader(vm, book)
     }
 }

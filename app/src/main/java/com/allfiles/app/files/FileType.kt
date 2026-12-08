@@ -44,17 +44,17 @@ enum class Kind(
     // G. Media
     VIDEO(Group.MEDIA),
     AUDIO(Group.MEDIA),
-    MIDI(Group.MEDIA),
+    MIDI(Group.MEDIA, editable = true),
 
     // H. Archives
-    ARCHIVE(Group.ARCHIVE),
+    ARCHIVE(Group.ARCHIVE, editable = true),
 
     // I. Databases
-    ACCESS_DB(Group.DATABASE),
-    SQLITE_DB(Group.DATABASE),
+    ACCESS_DB(Group.DATABASE, editable = true),
+    SQLITE_DB(Group.DATABASE, editable = true),
 
-    // J. Other view-only types
-    EPUB(Group.OTHER, printable = true),
+    // J. Other types
+    EPUB(Group.OTHER, editable = true, printable = true),
     VCARD(Group.OTHER, editable = true, printable = true),
     ICALENDAR(Group.OTHER, editable = true, printable = true),
     FONT(Group.OTHER),

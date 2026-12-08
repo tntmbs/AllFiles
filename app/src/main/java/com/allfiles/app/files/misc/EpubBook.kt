@@ -13,13 +13,20 @@ data class EpubChapter(val path: String, val label: String)
  * An .epub book held in memory: its files, title and reading order. The reader shows chapters in a WebView
  * that loads every file (pictures, styles) from [files], never from the internet.
  */
-class EpubBook(val title: String?, val chapters: List<EpubChapter>, val files: Map<String, ByteArray>) {
+class EpubBook(
+    val title: String?,
+    val chapters: List<EpubChapter>,
+    /** Every file of the book, in the order they were in the .epub. */
+    val files: Map<String, ByteArray>,
+    /** Path of the package file (.opf) that holds the title, author and reading order. */
+    val opfPath: String = "",
+) {
 
     companion object {
         const val MAX_TOTAL = 150L * 1024 * 1024
 
         fun read(bytes: ByteArray): EpubBook {
-            val files = HashMap<String, ByteArray>()
+            val files = LinkedHashMap<String, ByteArray>()
             var total = 0L
             ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
                 val buf = ByteArray(16 * 1024)
@@ -66,7 +73,7 @@ class EpubBook(val title: String?, val chapters: List<EpubChapter>, val files: M
                 if (!type.contains("html")) return@mapNotNull null
                 path
             }.mapIndexed { i, path -> EpubChapter(path, labels[path] ?: "${i + 1}") }
-            return EpubBook(title, chapters, files)
+            return EpubBook(title, chapters, files, opfPath)
         }
 
         /** Resolves "../Text/ch1.xhtml" against "OEBPS/" and decodes %20 etc. */
