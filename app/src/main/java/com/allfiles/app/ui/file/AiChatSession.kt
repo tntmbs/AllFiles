@@ -19,7 +19,7 @@ import com.allfiles.app.ai.ChatMsg
 import com.allfiles.app.ai.ChatRequestBody
 import com.allfiles.app.ai.ChatStore
 import com.allfiles.app.ai.EditState
-import com.allfiles.app.ai.aiToken
+import com.allfiles.app.ai.withAiToken
 import com.allfiles.app.ai.matches
 import com.allfiles.app.ai.wireHistory
 import com.allfiles.app.notify.Announcements
@@ -95,7 +95,9 @@ class ChatSession(private val context: Context, val recentId: Long) {
                     canEdit = canEdit && file != null,
                     messages = history,
                 )
-                ChatClient().stream(body, aiToken(context)) { e -> scope.launch { onEvent(answer.id, e, file) }.join() }
+                withAiToken(context) { token ->
+                    ChatClient().stream(body, token) { e -> scope.launch { onEvent(answer.id, e, file) }.join() }
+                }
             } catch (e: CancellationException) {
                 update(answer.id) { it.copy(error = it.error ?: ChatErrors.STOPPED) }
                 throw e

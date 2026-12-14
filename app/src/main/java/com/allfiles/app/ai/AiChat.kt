@@ -1,6 +1,7 @@
 package com.allfiles.app.ai
 
 import android.content.Context
+import android.util.Log
 import com.allfiles.app.BuildConfig
 import com.allfiles.app.R
 import com.allfiles.app.appContainer
@@ -129,16 +130,44 @@ fun wireHistory(messages: List<ChatMsg>): List<ChatWireMessage> {
 }
 
 /** A fresh Firebase ID token of a signed-in user with a confirmed e-mail, or an [AiException]. */
-suspend fun aiToken(context: Context): String {
+suspend fun aiToken(context: Context, forceRefresh: Boolean = false): String {
     val auth = context.appContainer.auth
     if (!auth.available) throw AiException(AiErrors.NOT_CONFIGURED)
-    try {
-        val account = auth.reload() ?: throw AiException(AiErrors.SIGN_IN)
-        if (!account.verified) throw AiException(AiErrors.VERIFY)
-        return auth.idToken(forceRefresh = false) ?: throw AiException(AiErrors.SIGN_IN)
+    // Re-reading the account only refreshes "e-mail confirmed". If it fails for a passing reason, the account
+    // Firebase still holds is good enough: only a real "you're signed out" may ask the user to sign in again.
+    val account = try {
+        auth.reload()
     } catch (e: AuthException) {
-        throw AiException(if (e.messageRes == R.string.error_no_internet) AiErrors.NETWORK else AiErrors.SIGN_IN)
+        Log.w("AllFiles", "AI: account reload failed", e.cause ?: e)
+        authError(e)?.let { throw AiException(it) }
+        auth.signedInAccount()
+    } ?: throw AiException(AiErrors.SIGN_IN)
+    if (!account.verified) throw AiException(AiErrors.VERIFY)
+    return try {
+        auth.idToken(forceRefresh) ?: throw AiException(AiErrors.SIGN_IN)
+    } catch (e: AuthException) {
+        Log.w("AllFiles", "AI: getting the sign-in token failed", e.cause ?: e)
+        throw AiException(authError(e) ?: AiErrors.FAILED)
     }
+}
+
+/** The AI error for a sign-in failure that the user must act on (no internet, signed out), or null for a passing one. */
+private fun authError(e: AuthException): String? = when (e.messageRes) {
+    R.string.error_no_internet -> AiErrors.NETWORK
+    R.string.auth_wrong_credentials, R.string.auth_sign_in_again -> AiErrors.SIGN_IN
+    else -> null
+}
+
+/**
+ * Runs [block] with a sign-in token. If the server says the token isn't valid (401), tries once more with a
+ * brand-new token before telling the user to sign in again.
+ */
+suspend fun <T> withAiToken(context: Context, block: suspend (String) -> T): T = try {
+    block(aiToken(context))
+} catch (e: AiException) {
+    if (e.code != AiErrors.UNAUTHORIZED) throw e
+    Log.w("AllFiles", "AI: server refused the sign-in token, retrying with a new one")
+    block(aiToken(context, forceRefresh = true))
 }
 
 /** Streams a chat answer from the AI server (Server-Sent Events). */

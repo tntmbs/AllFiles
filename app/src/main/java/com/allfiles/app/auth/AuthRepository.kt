@@ -53,6 +53,9 @@ class AuthRepository(private val context: Context) {
         auth?.addAuthStateListener { _account.value = current() }
     }
 
+    /** The signed-in account as Firebase last knew it, without asking the server. */
+    fun signedInAccount(): Account? = current()
+
     private fun current(): Account? = auth?.currentUser?.let { u ->
         Account(u.uid, u.email, u.isEmailVerified, u.providerData.any { it.providerId == GoogleAuthProvider.PROVIDER_ID })
     }
