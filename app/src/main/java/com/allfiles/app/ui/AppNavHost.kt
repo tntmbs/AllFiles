@@ -45,6 +45,13 @@ object Routes {
     const val SETTINGS = "settings"
     const val LICENSES = "licenses"
     const val FILE = "file/{id}?mode={mode}"
+    const val CATEGORY = "category/{name}"
+    const val SEARCH = "search"
+    const val CLEANER = "cleaner"
+    const val TRASH = "trash"
+    const val VAULT = "vault"
+    const val LIBRARY = "library"
+    fun category(c: com.allfiles.app.files.FileCategory) = "category/${c.name}"
     fun file(id: Long, mode: OpenMode = OpenMode.AUTO) = "file/$id?mode=${mode.name}"
 }
 
@@ -95,8 +102,33 @@ fun AppNavHost(incoming: MutableStateFlow<MainActivity.IncomingEvent?>) {
                 snackbar = snackbar,
                 onOpenRecent = { id -> nav.navigate(Routes.file(id)) },
                 onOpenSettings = { nav.navigate(Routes.SETTINGS) },
+                onOpenCategory = { nav.navigate(Routes.category(it)) },
+                onOpenSearch = { nav.navigate(Routes.SEARCH) },
+                onOpenCleaner = { nav.navigate(Routes.CLEANER) },
+                onOpenTrash = { nav.navigate(Routes.TRASH) },
+                onOpenVault = { nav.navigate(Routes.VAULT) },
             )
         }
+        composable(Routes.CATEGORY, arguments = listOf(navArgument("name") { type = NavType.StringType })) { entry ->
+            val cat = runCatching { com.allfiles.app.files.FileCategory.valueOf(entry.arguments?.getString("name") ?: "") }
+                .getOrDefault(com.allfiles.app.files.FileCategory.PDF)
+            com.allfiles.app.ui.organize.CategoryScreen(
+                category = cat, onBack = { nav.popBackStack() },
+                onOpen = { nav.navigate(Routes.file(it)) }, onManageFolders = { nav.navigate(Routes.LIBRARY) },
+            )
+        }
+        composable(Routes.SEARCH) {
+            com.allfiles.app.ui.organize.SearchScreen(onBack = { nav.popBackStack() }, onOpen = { nav.navigate(Routes.file(it)) }, onManageFolders = { nav.navigate(Routes.LIBRARY) })
+        }
+        composable(Routes.CLEANER) {
+            com.allfiles.app.ui.organize.CleanerScreen(
+                onBack = { nav.popBackStack() }, onOpen = { nav.navigate(Routes.file(it)) },
+                onManageFolders = { nav.navigate(Routes.LIBRARY) }, onOpenTrash = { nav.navigate(Routes.TRASH) },
+            )
+        }
+        composable(Routes.TRASH) { com.allfiles.app.ui.organize.TrashScreen(onBack = { nav.popBackStack() }) }
+        composable(Routes.VAULT) { com.allfiles.app.ui.organize.VaultScreen(onBack = { nav.popBackStack() }, onOpen = { nav.navigate(Routes.file(it)) }) }
+        composable(Routes.LIBRARY) { com.allfiles.app.ui.organize.LibraryFoldersScreen(onBack = { nav.popBackStack() }) }
         composable(
             Routes.FILE,
             arguments = listOf(
@@ -106,20 +138,23 @@ fun AppNavHost(incoming: MutableStateFlow<MainActivity.IncomingEvent?>) {
         ) { entry ->
             val id = entry.arguments?.getLong("id") ?: 0L
             val mode = runCatching { OpenMode.valueOf(entry.arguments?.getString("mode") ?: "") }.getOrDefault(OpenMode.AUTO)
-            FileScreen(
-                recentId = id,
-                mode = mode,
-                onBack = { nav.popBackStack() },
-                onOpenAs = { newMode -> nav.navigate(Routes.file(id, newMode)) },
-                onOpenFile = { other -> nav.navigate(Routes.file(other)) },
-                onSignIn = { nav.navigate(Routes.AUTH) },
-            )
+            com.allfiles.app.ui.organize.FileLockGate(id, onBack = { nav.popBackStack() }) {
+                FileScreen(
+                    recentId = id,
+                    mode = mode,
+                    onBack = { nav.popBackStack() },
+                    onOpenAs = { newMode -> nav.navigate(Routes.file(id, newMode)) },
+                    onOpenFile = { other -> nav.navigate(Routes.file(other)) },
+                    onSignIn = { nav.navigate(Routes.AUTH) },
+                )
+            }
         }
         composable(Routes.SETTINGS) {
             SettingsScreen(
                 onBack = { nav.popBackStack() },
                 onOpenLicenses = { nav.navigate(Routes.LICENSES) },
                 onSignIn = { nav.navigate(Routes.AUTH) },
+                onOpenLibrary = { nav.navigate(Routes.LIBRARY) },
             )
         }
         composable(Routes.LICENSES) {

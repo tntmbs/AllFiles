@@ -13,6 +13,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.KeyboardVoice
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Policy
 import androidx.compose.material3.AlertDialog
@@ -56,7 +58,7 @@ private fun currentLanguageTag(): String {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(onBack: () -> Unit, onOpenLicenses: () -> Unit, onSignIn: () -> Unit = {}) {
+fun SettingsScreen(onBack: () -> Unit, onOpenLicenses: () -> Unit, onSignIn: () -> Unit = {}, onOpenLibrary: () -> Unit = {}) {
     val context = LocalContext.current
     val settings = context.appContainer.settings
     val scope = rememberCoroutineScope()
@@ -95,6 +97,16 @@ fun SettingsScreen(onBack: () -> Unit, onOpenLicenses: () -> Unit, onSignIn: () 
                 headlineContent = { Text(stringResource(R.string.settings_theme)) },
                 supportingContent = { Text(themeLabel) },
             )
+            AppListItem(
+                modifier = Modifier.clickable(onClick = onOpenLibrary),
+                leadingContent = { Icon(Icons.Filled.Folder, contentDescription = null) },
+                headlineContent = { Text(stringResource(R.string.library_folders_title)) },
+                supportingContent = { Text(stringResource(R.string.library_folders_desc)) },
+            )
+            val voiceAutoSend by settings.voiceAutoSend.collectAsStateWithLifecycle(initialValue = true)
+            SwitchRow(Icons.Filled.KeyboardVoice, R.string.settings_voice_auto_send, R.string.settings_voice_auto_send_desc, voiceAutoSend) {
+                scope.launch { settings.setVoiceAutoSend(it) }
+            }
             HorizontalDivider()
             AccountSection(onSignIn = onSignIn, onMessage = ::message)
             NotificationsSection()

@@ -66,6 +66,8 @@ import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.runtime.LaunchedEffect
 import com.allfiles.app.R
 import com.allfiles.app.appContainer
 import com.allfiles.app.files.FileActions
@@ -128,6 +130,19 @@ fun FileScreen(
     val chat = remember(recentId) { ChatSessions.get(context, recentId) }
 
     fun message(res: Int) = scope.launch { snackbar.showSnackbar(context.getString(res)) }
+
+    // Locked files: the lock can be changed here, and the AI asks first before reading one.
+    val organize = context.appContainer.organize
+    val locked by remember(file?.recent?.uri) { file?.recent?.uri?.let { organize.observeIsLocked(it) } ?: kotlinx.coroutines.flow.flowOf(0) }
+        .collectAsState(initial = 0)
+    var confirmAiLocked by remember { mutableStateOf(false) }
+    var aiLockedOk by remember { mutableStateOf(false) }
+    // Password on PDF / ZIP: null = unknown / not possible.
+    var isProtected by remember(file?.readUri) { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(file?.readUri) { if (file != null) isProtected = ProtectActions.isProtected(context, file) }
+    var passwordAdd by remember { mutableStateOf<Boolean?>(null) }
+    var passwordError by remember { mutableStateOf<String?>(null) }
+    var passwordBusy by remember { mutableStateOf(false) }
 
     val createDocument = rememberLauncherForActivityResult(
         CreateDocumentAs(),
@@ -213,7 +228,13 @@ fun FileScreen(
                 },
                 actions = {
                     if (file != null) {
-                        if (h?.supportsAiChat == true) AiButton(ai, enabled = !saving, busy = chat.streaming)
+                        if (h?.supportsAiChat == true) {
+                            if (locked > 0 && !aiLockedOk && !ai.chatOpen) {
+                                IconButton(onClick = { confirmAiLocked = true }, enabled = !saving) {
+                                    Icon(Icons.Filled.AutoAwesome, contentDescription = stringResource(R.string.ai_chat_title))
+                                }
+                            } else AiButton(ai, enabled = !saving, busy = chat.streaming)
+                        }
                         if (editing) {
                             EditActions(
                                 saveMode = if (h.canOverwrite) file.saveMode else SaveMode.NONE,
@@ -249,6 +270,30 @@ fun FileScreen(
                                     if (!FileActions.openWith(context, file.readUri, file.facts.mimeType)) message(R.string.error_no_app)
                                 })
                                 DropdownMenuItem(text = { Text(stringResource(R.string.action_file_info)) }, onClick = { menu = false; showInfo = true })
+                                if (!editing && isProtected != null) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(if (isProtected == true) R.string.password_remove else R.string.password_add)) },
+                                        onClick = { menu = false; passwordError = null; passwordAdd = isProtected != true },
+                                    )
+                                }
+                                if (!editing && file.recent.source == com.allfiles.app.data.RecentSource.PICKED && !file.recent.hidden) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(if (locked > 0) R.string.unlock_action else R.string.lock_action)) },
+                                        onClick = {
+                                            menu = false
+                                            val uri = file.recent.uri
+                                            scope.launch {
+                                                if (locked > 0) { organize.unlock(uri); message(R.string.unlock_done) }
+                                                else if (!com.allfiles.app.ui.common.AppLock.available(context)) message(R.string.lock_no_screen_lock)
+                                                else {
+                                                    organize.lock(com.allfiles.app.data.LockedFile(uri, System.currentTimeMillis()))
+                                                    com.allfiles.app.ui.organize.LockSession.unlock(uri) // stays open until the app is left
+                                                    message(R.string.lock_done)
+                                                }
+                                            }
+                                        },
+                                    )
+                                }
                                 if (!editing && file.viewer != Viewer.HEX) {
                                     DropdownMenuItem(text = { Text(stringResource(R.string.action_open_hex)) }, onClick = { menu = false; onOpenAs(OpenMode.HEX) })
                                 }
@@ -322,6 +367,41 @@ fun FileScreen(
             }
         }
     }
+    if (confirmAiLocked) {
+        AlertDialog(
+            onDismissRequest = { confirmAiLocked = false },
+            title = { Text(stringResource(R.string.ai_locked_title)) },
+            text = { Text(stringResource(R.string.ai_locked_text)) },
+            confirmButton = { TextButton(onClick = { confirmAiLocked = false; aiLockedOk = true; ai.onButton() }) { Text(stringResource(R.string.action_continue)) } },
+            dismissButton = { TextButton(onClick = { confirmAiLocked = false }) { Text(stringResource(R.string.action_cancel)) } },
+        )
+    }
+    passwordAdd?.let { add ->
+        val f = file
+        com.allfiles.app.ui.organize.PasswordDialog(
+            title = stringResource(if (add) R.string.password_add else R.string.password_remove),
+            message = stringResource(if (add) R.string.password_add_explain else R.string.password_remove_explain),
+            confirmTwice = add,
+            error = passwordError,
+            onDismiss = { if (!passwordBusy) passwordAdd = null },
+        ) { pw ->
+            if (f == null || passwordBusy) return@PasswordDialog
+            passwordBusy = true
+            scope.launch {
+                val result = runCatching { ProtectActions.apply(context, f, add, pw) }
+                passwordBusy = false
+                result.onSuccess { bytes ->
+                    passwordAdd = null
+                    pendingCopyBytes = bytes
+                    runCatching { createDocument.launch(f.facts.name to (f.facts.mimeType ?: "application/octet-stream")) }
+                    message(R.string.password_pick_place)
+                }.onFailure { e ->
+                    passwordError = context.getString(if (e is com.allfiles.app.files.WrongPasswordException) R.string.password_wrong else R.string.password_failed)
+                }
+            }
+        }
+    }
+
 
     AiDialogs(ai)
     if (showInfo && file != null) {

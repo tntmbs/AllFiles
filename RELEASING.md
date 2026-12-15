@@ -127,6 +127,16 @@ git push origin v0.2.0
 5. The *Release* workflow builds the signed APK, makes `version.json` (with the APK's SHA-256) and publishes the
    GitHub release. Phones get the update notification within a day; *Settings → Check for updates* finds it at
    once.
+6. **Tell every phone right away** (optional, needs the one-time key below):
+
+```powershell
+node tools/send-update-push.mjs
+```
+
+   Each phone checks GitHub at once and shows the update notification (only if *Check for updates* is on).
+
+   One-time key: Firebase console → *Project settings* → *Service accounts* → *Generate new private key*. Save it as
+   `%USERPROFILE%\.allfiles\firebase-service-account.json`, **outside this repo**. Never commit it.
 
 ### If something goes wrong
 

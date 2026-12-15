@@ -151,7 +151,7 @@ fun NotificationsSection() {
 
     SettingsSectionTitle(stringResource(R.string.settings_section_notifications))
     SwitchRow(Icons.Filled.SystemUpdate, R.string.notif_updates, R.string.notif_updates_desc, updates) {
-        scope.launch { settings.setUpdatesEnabled(it) }
+        scope.launch { settings.setUpdatesEnabled(it); com.allfiles.app.notify.Announcements.sync(context.applicationContext) }
     }
     SwitchRow(Icons.Filled.Lightbulb, R.string.notif_tips, R.string.notif_tips_desc, tips) { on ->
         scope.launch {
@@ -177,7 +177,7 @@ fun NotificationsSection() {
 }
 
 @Composable
-private fun SwitchRow(icon: androidx.compose.ui.graphics.vector.ImageVector, title: Int, desc: Int, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun SwitchRow(icon: androidx.compose.ui.graphics.vector.ImageVector, title: Int, desc: Int, checked: Boolean, onChange: (Boolean) -> Unit) {
     AppListItem(
         modifier = Modifier.clickable { onChange(!checked) },
         leadingContent = { Icon(icon, null) },

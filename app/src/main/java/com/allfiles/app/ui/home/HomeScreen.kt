@@ -36,6 +36,11 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -88,6 +93,7 @@ import com.allfiles.app.data.Availability
 import com.allfiles.app.data.RecentFile
 import com.allfiles.app.data.RecentSource
 import com.allfiles.app.files.FileActions
+import com.allfiles.app.files.FileCategory
 import com.allfiles.app.files.Kind
 import com.allfiles.app.ui.common.KindTile
 import com.allfiles.app.ui.common.colorFor
@@ -97,36 +103,6 @@ import com.allfiles.app.ui.common.kindFromName
 import com.allfiles.app.ui.theme.LocalIsDark
 import kotlinx.coroutines.launch
 
-/** A shortcut tile on the home screen that opens the file picker showing one family of files. */
-private data class Category(val label: Int, val kind: Kind, val mimeTypes: Array<String>)
-
-private val CATEGORIES = listOf(
-    Category(R.string.cat_pdf, Kind.PDF, arrayOf("application/pdf")),
-    Category(
-        R.string.cat_documents, Kind.DOCX,
-        arrayOf(
-            "application/msword", "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            "application/vnd.oasis.opendocument.text", "application/rtf", "text/rtf", "text/*", "application/epub+zip",
-        ),
-    ),
-    Category(
-        R.string.cat_spreadsheets, Kind.XLSX,
-        arrayOf(
-            "application/vnd.ms-excel", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            "application/vnd.oasis.opendocument.spreadsheet", "text/csv", "text/comma-separated-values",
-        ),
-    ),
-    Category(
-        R.string.cat_slides, Kind.PPTX,
-        arrayOf(
-            "application/vnd.ms-powerpoint", "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-            "application/vnd.oasis.opendocument.presentation",
-        ),
-    ),
-    Category(R.string.cat_images, Kind.IMAGE, arrayOf("image/*")),
-    Category(R.string.cat_media, Kind.AUDIO, arrayOf("audio/*", "video/*")),
-)
-
 /** The hero gradient: brand indigo → violet → coral. Fixed colours so it looks the same in light and dark. */
 private val HeroBrush = Brush.linearGradient(listOf(Color(0xFF4F3FD0), Color(0xFF8A4BD8), Color(0xFFFF6B4A)))
 
@@ -135,6 +111,11 @@ fun HomeScreen(
     snackbar: SnackbarHostState,
     onOpenRecent: (Long) -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenCategory: (FileCategory) -> Unit = {},
+    onOpenSearch: () -> Unit = {},
+    onOpenCleaner: () -> Unit = {},
+    onOpenTrash: () -> Unit = {},
+    onOpenVault: () -> Unit = {},
     vm: HomeViewModel = viewModel(),
 ) {
     val context = LocalContext.current
@@ -143,6 +124,35 @@ fun HomeScreen(
     val query by vm.query.collectAsStateWithLifecycle()
     var confirmClear by remember { mutableStateOf(false) }
     var locationOf by remember { mutableStateOf<RecentFile?>(null) }
+    val filter by vm.filter.collectAsStateWithLifecycle()
+    val folders by vm.folders.collectAsStateWithLifecycle()
+    val tags by vm.tags.collectAsStateWithLifecycle()
+    val privateMode by vm.privateMode.collectAsStateWithLifecycle()
+    // Selection mode: long-press "Select" or several files.
+    val selected = remember { androidx.compose.runtime.mutableStateListOf<Long>() }
+    var folderFor by remember { mutableStateOf<List<Long>?>(null) }
+    var tagsFor by remember { mutableStateOf<List<Long>?>(null) }
+    var renameFor by remember { mutableStateOf<List<RecentFile>?>(null) }
+    var newFolderFor by remember { mutableStateOf<List<Long>?>(null) }
+    var newTagFor by remember { mutableStateOf<List<Long>?>(null) }
+    var editFolder by remember { mutableStateOf<com.allfiles.app.data.AppFolder?>(null) }
+    var editTag by remember { mutableStateOf<com.allfiles.app.data.Tag?>(null) }
+    var trashing by remember { mutableStateOf<RecentFile?>(null) }
+    val activity = LocalActivity.current as? androidx.fragment.app.FragmentActivity
+    val all by vm.all.collectAsStateWithLifecycle()
+    fun selectedRecents() = all.map { it.recent }.filter { it.id in selected }
+    /** Unlocking needs the fingerprint / PIN; locking doesn't. */
+    fun setLocked(list: List<RecentFile>, lock: Boolean) {
+        if (lock || activity == null) { vm.setLocked(list, lock); return }
+        com.allfiles.app.ui.common.AppLock.unlock(activity, context.getString(R.string.unlock_action), onUnavailable = { vm.setLocked(list, false) }) { ok ->
+            if (ok) vm.setLocked(list, false)
+        }
+    }
+    fun lockAllowed(): Boolean {
+        if (com.allfiles.app.ui.common.AppLock.available(context)) return true
+        scope.launch { snackbar.showSnackbar(context.getString(R.string.lock_no_screen_lock)) }
+        return false
+    }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) vm.onPicked(uri)
@@ -160,6 +170,7 @@ fun HomeScreen(
             when (e) {
                 is HomeViewModel.Event.Open -> onOpenRecent(e.id)
                 HomeViewModel.Event.OpenFailed -> snackbar.showSnackbar(context.getString(R.string.error_open_failed))
+                is HomeViewModel.Event.Message -> snackbar.showSnackbar(context.getString(e.res, *e.args.toTypedArray()))
             }
         }
     }
@@ -178,8 +189,28 @@ fun HomeScreen(
         }
     }
 
+    androidx.activity.compose.BackHandler(enabled = selected.isNotEmpty()) { selected.clear() }
+
     Scaffold(
         contentWindowInsets = WindowInsets(0),
+        topBar = {
+            if (selected.isNotEmpty()) {
+                SelectionBar(
+                    count = selected.size,
+                    onClose = { selected.clear() },
+                    onFolder = { folderFor = selected.toList() },
+                    onTags = { tagsFor = selected.toList() },
+                    onRename = { renameFor = selectedRecents() },
+                    onLock = {
+                        val list = selectedRecents()
+                        val anyUnlocked = all.any { it.recent.id in selected && !it.locked }
+                        if (!anyUnlocked) setLocked(list, false) else if (lockAllowed()) vm.setLocked(list, true)
+                        selected.clear()
+                    },
+                    onRemove = { selectedRecents().forEach { vm.remove(it) }; selected.clear() },
+                )
+            }
+        },
         snackbarHost = { SnackbarHost(snackbar, Modifier.navigationBarsPadding()) },
         floatingActionButton = {
             ExtendedFloatingActionButton(
@@ -198,11 +229,18 @@ fun HomeScreen(
             contentPadding = PaddingValues(bottom = 112.dp),
         ) {
             item(key = "hero") {
-                Hero(query = query, onQuery = { vm.query.value = it }, onOpenSettings = onOpenSettings)
+                Hero(
+                    query = query, onQuery = { vm.query.value = it }, onOpenSettings = onOpenSettings,
+                    privateMode = privateMode, onPrivateMode = { vm.setPrivateMode(!privateMode) },
+                )
             }
+            if (privateMode) item(key = "private") { PrivateModeBanner { vm.setPrivateMode(false) } }
             if (query.isBlank()) {
                 item(key = "categories") {
-                    Categories(onPick = { openPicker(it.mimeTypes) })
+                    Categories(onPick = onOpenCategory)
+                }
+                item(key = "tools") {
+                    ToolsRow(onSearch = onOpenSearch, onClean = onOpenCleaner, onTrash = onOpenTrash, onVault = onOpenVault)
                 }
             }
             item(key = "recent-title") {
@@ -231,15 +269,37 @@ fun HomeScreen(
                 list == null -> item(key = "loading") {
                     Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                 }
-                list.isEmpty() -> item(key = "empty") { EmptyRecents(searching = query.isNotBlank()) }
-                else -> items(list, key = { it.recent.id }) { item ->
-                    RecentCard(
-                        item = item,
-                        onOpen = { onOpen(item) },
-                        onRemove = { vm.remove(item.recent) },
-                        onShareFailed = { scope.launch { snackbar.showSnackbar(context.getString(R.string.error_no_app)) } },
-                        onShowLocation = { locationOf = item.recent },
-                    )
+                else -> {
+                    if (folders.isNotEmpty() || tags.isNotEmpty() || filter != RecentFilter.All || list.isNotEmpty()) {
+                        item(key = "collections") {
+                            CollectionsRow(
+                                filter = filter, folders = folders, tags = tags,
+                                onFilter = { vm.filter.value = it },
+                                onNewFolder = { newFolderFor = emptyList() },
+                                onNewTag = { newTagFor = emptyList() },
+                                onEditFolder = { editFolder = it },
+                                onEditTag = { editTag = it },
+                            )
+                        }
+                    }
+                    if (list.isEmpty()) item(key = "empty") { EmptyRecents(searching = query.isNotBlank() || filter != RecentFilter.All) }
+                    items(list, key = { it.recent.id }) { item ->
+                        val r = item.recent
+                        RecentCard(
+                            item = item,
+                            selected = if (selected.isEmpty()) null else r.id in selected,
+                            onOpen = { if (selected.isNotEmpty()) { if (r.id in selected) selected.remove(r.id) else selected.add(r.id) } else onOpen(item) },
+                            onSelect = { if (r.id !in selected) selected.add(r.id) },
+                            onFavorite = { vm.toggleFavorite(r) },
+                            onRemove = { vm.remove(r) },
+                            onTrash = { trashing = r },
+                            onFolder = { folderFor = listOf(r.id) },
+                            onTags = { tagsFor = listOf(r.id) },
+                            onLock = { if (item.locked) setLocked(listOf(r), false) else if (lockAllowed()) vm.setLocked(listOf(r), true) },
+                            onShareFailed = { scope.launch { snackbar.showSnackbar(context.getString(R.string.error_no_app)) } },
+                            onShowLocation = { locationOf = r },
+                        )
+                    }
                 }
             }
         }
@@ -255,6 +315,56 @@ fun HomeScreen(
         )
     }
     locationOf?.let { r -> LocationDialog(r) { locationOf = null } }
+
+    folderFor?.let { ids ->
+        FolderPickDialog(folders, onDismiss = { folderFor = null }, onNew = { folderFor = null; newFolderFor = ids }) { id ->
+            folderFor = null; vm.moveToFolder(ids, id); selected.clear()
+        }
+    }
+    tagsFor?.let { ids ->
+        val current = all.filter { it.recent.id in ids }
+        TagsDialog(
+            tags = tags,
+            has = { t -> current.isNotEmpty() && current.all { ri -> ri.tags.any { it.id == t.id } } },
+            onToggle = { t, on -> vm.setTag(ids, t, on) },
+            onNew = { tagsFor = null; newTagFor = ids },
+            onDismiss = { tagsFor = null; selected.clear() },
+        )
+    }
+    newFolderFor?.let { ids ->
+        com.allfiles.app.ui.organize.NameDialog(
+            title = stringResource(R.string.folder_new), initialColor = com.allfiles.app.ui.organize.ORGANIZE_COLORS[5],
+            confirm = stringResource(R.string.action_create), onDismiss = { newFolderFor = null },
+        ) { name, color -> newFolderFor = null; vm.createFolder(name, color, ids); selected.clear() }
+    }
+    newTagFor?.let { ids ->
+        com.allfiles.app.ui.organize.NameDialog(
+            title = stringResource(R.string.tag_new), initialColor = com.allfiles.app.ui.organize.ORGANIZE_COLORS[0],
+            confirm = stringResource(R.string.action_create), onDismiss = { newTagFor = null },
+        ) { name, color -> newTagFor = null; vm.createTag(name, color, ids); selected.clear() }
+    }
+    editFolder?.let { f ->
+        EditGroupDialog(stringResource(R.string.folder_edit), f.name, f.color, onDismiss = { editFolder = null },
+            onSave = { n, c -> editFolder = null; vm.updateFolder(f, n, c) }, onDelete = { editFolder = null; vm.deleteFolder(f) })
+    }
+    editTag?.let { t ->
+        EditGroupDialog(stringResource(R.string.tag_edit), t.name, t.color, onDismiss = { editTag = null },
+            onSave = { n, c -> editTag = null; vm.updateTag(t, n, c) }, onDelete = { editTag = null; vm.deleteTag(t) })
+    }
+    renameFor?.let { list ->
+        BulkRenameDialog(list, onDismiss = { renameFor = null }) { pattern, start ->
+            renameFor = null; vm.bulkRename(list, pattern, start); selected.clear()
+        }
+    }
+    trashing?.let { r ->
+        AlertDialog(
+            onDismissRequest = { trashing = null },
+            title = { Text(stringResource(R.string.trash_move_title)) },
+            text = { Text(stringResource(R.string.trash_move_confirm, r.name, com.allfiles.app.data.TrashRepository.KEEP_DAYS)) },
+            confirmButton = { TextButton(onClick = { trashing = null; vm.trash(r) }) { Text(stringResource(R.string.trash_move)) } },
+            dismissButton = { TextButton(onClick = { trashing = null }) { Text(stringResource(R.string.action_cancel)) } },
+        )
+    }
 }
 
 /** While the home screen shows, the status bar sits on the dark gradient, so its icons must be white. */
@@ -271,7 +381,7 @@ private fun LightStatusBarIcons() {
 }
 
 @Composable
-private fun Hero(query: String, onQuery: (String) -> Unit, onOpenSettings: () -> Unit) {
+private fun Hero(query: String, onQuery: (String) -> Unit, onOpenSettings: () -> Unit, privateMode: Boolean, onPrivateMode: () -> Unit) {
     Box(
         Modifier
             .fillMaxWidth()
@@ -302,6 +412,13 @@ private fun Hero(query: String, onQuery: (String) -> Unit, onOpenSettings: () ->
                     color = Color.White,
                     modifier = Modifier.weight(1f),
                 )
+                IconButton(onClick = onPrivateMode) {
+                    Icon(
+                        if (privateMode) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                        contentDescription = stringResource(if (privateMode) R.string.private_mode_turn_off else R.string.private_mode_turn_on),
+                        tint = Color.White,
+                    )
+                }
                 IconButton(onClick = onOpenSettings) {
                     Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.settings_title), tint = Color.White)
                 }
@@ -349,14 +466,14 @@ private fun Hero(query: String, onQuery: (String) -> Unit, onOpenSettings: () ->
 }
 
 @Composable
-private fun Categories(onPick: (Category) -> Unit) {
+private fun Categories(onPick: (FileCategory) -> Unit) {
     Column(Modifier.padding(horizontal = 14.dp).padding(top = 20.dp)) {
         Text(
             stringResource(R.string.home_categories_title),
             style = MaterialTheme.typography.titleLarge,
             modifier = Modifier.padding(start = 6.dp, bottom = 10.dp),
         )
-        CATEGORIES.chunked(3).forEach { row ->
+        FileCategory.entries.chunked(3).forEach { row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 row.forEach { cat -> CategoryTile(cat, Modifier.weight(1f)) { onPick(cat) } }
             }
@@ -366,8 +483,8 @@ private fun Categories(onPick: (Category) -> Unit) {
 }
 
 @Composable
-private fun CategoryTile(cat: Category, modifier: Modifier, onClick: () -> Unit) {
-    val c = colorFor(cat.kind)
+private fun CategoryTile(cat: FileCategory, modifier: Modifier, onClick: () -> Unit) {
+    val c = colorFor(cat.icon)
     Card(
         onClick = onClick,
         modifier = modifier.heightIn(min = 100.dp),
@@ -379,7 +496,7 @@ private fun CategoryTile(cat: Category, modifier: Modifier, onClick: () -> Unit)
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            KindTile(cat.kind, size = 40.dp)
+            KindTile(cat.icon, size = 40.dp)
             Spacer(Modifier.height(8.dp))
             Text(
                 stringResource(cat.label),
@@ -421,8 +538,15 @@ private fun EmptyRecents(searching: Boolean) {
 @Composable
 private fun RecentCard(
     item: RecentItem,
+    selected: Boolean?,
     onOpen: () -> Unit,
+    onSelect: () -> Unit,
+    onFavorite: () -> Unit,
     onRemove: () -> Unit,
+    onTrash: () -> Unit,
+    onFolder: () -> Unit,
+    onTags: () -> Unit,
+    onLock: () -> Unit,
     onShareFailed: () -> Unit,
     onShowLocation: () -> Unit,
 ) {
@@ -435,18 +559,20 @@ private fun RecentCard(
     Box(Modifier.padding(horizontal = 14.dp, vertical = 5.dp)) {
         Surface(
             shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            color = if (selected == true) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
             shadowElevation = 1.dp,
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(20.dp))
-                .combinedClickable(onClick = onOpen, onLongClick = { menu = true })
+                .combinedClickable(onClick = onOpen, onLongClick = { if (selected != null) onSelect() else menu = true })
                 .alpha(if (available) 1f else 0.45f),
         ) {
             Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (selected != null) androidx.compose.material3.Checkbox(checked = selected, onCheckedChange = { onOpen() })
                 Box(Modifier.size(52.dp).clip(RoundedCornerShape(16.dp))) {
                     KindTile(kind, size = 52.dp)
-                    if (kind == Kind.IMAGE && available && r.extension != "svg") {
+                    // A locked file shows no picture of its content.
+                    if (kind == Kind.IMAGE && available && r.extension != "svg" && !item.locked) {
                         AsyncImage(
                             model = r.uri.toUri(),
                             contentDescription = null,
@@ -457,12 +583,19 @@ private fun RecentCard(
                 }
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(
-                        r.name,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.titleMedium.copy(textDirection = TextDirection.Content),
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (item.locked) {
+                            Icon(Icons.Filled.Lock, contentDescription = stringResource(R.string.locked), modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.width(4.dp))
+                        }
+                        Text(
+                            r.name,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.titleMedium.copy(textDirection = TextDirection.Content),
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                    }
                     Spacer(Modifier.height(2.dp))
                     val status = when (item.availability) {
                         Availability.MISSING -> stringResource(R.string.recent_file_not_found)
@@ -476,16 +609,33 @@ private fun RecentCard(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (item.tags.isNotEmpty()) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
+                            item.tags.take(4).forEach { t ->
+                                com.allfiles.app.ui.organize.ColorDot(t.color, 8)
+                                Text(t.name, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                            }
+                        }
+                    }
                 }
-                Icon(
-                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.outline,
-                )
+                IconButton(onClick = onFavorite) {
+                    Icon(
+                        if (r.favorite) Icons.Filled.Star else Icons.Filled.StarBorder,
+                        contentDescription = stringResource(if (r.favorite) R.string.favorite_remove else R.string.favorite_add),
+                        tint = if (r.favorite) Color(0xFFFFB300) else MaterialTheme.colorScheme.outline,
+                    )
+                }
             }
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            DropdownMenuItem(text = { Text(stringResource(R.string.select)) }, onClick = { menu = false; onSelect() })
+            DropdownMenuItem(text = { Text(stringResource(R.string.folder_move)) }, onClick = { menu = false; onFolder() })
+            DropdownMenuItem(text = { Text(stringResource(R.string.tags_title)) }, onClick = { menu = false; onTags() })
+            DropdownMenuItem(text = { Text(stringResource(if (item.locked) R.string.unlock_action else R.string.lock_action)) }, onClick = { menu = false; onLock() })
             DropdownMenuItem(text = { Text(stringResource(R.string.recent_remove)) }, onClick = { menu = false; onRemove() })
+            if (available && r.source == RecentSource.PICKED) {
+                DropdownMenuItem(text = { Text(stringResource(R.string.trash_move)) }, onClick = { menu = false; onTrash() })
+            }
             if (available) {
                 DropdownMenuItem(text = { Text(stringResource(R.string.action_share)) }, onClick = {
                     menu = false

@@ -41,6 +41,14 @@ class AllFilesApp : Application(), SingletonImageLoader.Factory {
         TipsWorker.schedule(this)
         if (container.updater.configured) com.allfiles.app.update.UpdateWorker.schedule(this)
         container.appScope.launch { Announcements.sync(this@AllFilesApp) }
+        // Private mode leaves nothing behind, and no plain copy of a secret file stays after the app was closed.
+        container.appScope.launch {
+            runCatching { container.recents.dropHidden() }
+            runCatching { container.vault.closeAllOpen() }
+        }
+        com.allfiles.app.ui.organize.LockSession.install()
+        com.allfiles.app.data.TrashWorker.schedule(this)
+        com.allfiles.app.data.LibraryIndexWorker.schedule(this)
     }
 
     /** Coil image loader that also understands animated GIF/WebP and SVG. */
@@ -58,7 +66,11 @@ class AppContainer(context: Context) {
         .fallbackToDestructiveMigration(dropAllTables = true)
         .build()
     val fileAccess = FileAccess(context)
-    val recents = RecentsRepository(context, database.recentDao(), fileAccess)
+    val recents = RecentsRepository(context, database.recentDao(), fileAccess, database.organizeDao())
+    val organize = database.organizeDao()
+    val library = com.allfiles.app.data.LibraryRepository(context, database.libraryDao(), database.organizeDao())
+    val trash = com.allfiles.app.data.TrashRepository(context, database.trashDao())
+    val vault = com.allfiles.app.data.VaultRepository(context, database.vaultDao())
     val settings = SettingsRepository(context)
     val auth = AuthRepository(context)
     val updater = com.allfiles.app.update.Updater(context)

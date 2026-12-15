@@ -105,13 +105,26 @@ class Updater(private val context: Context) {
         if (_state.value is UpdateState.Downloading) return
         _state.value = UpdateState.Checking
         _state.value = try {
-            fetch()?.let { UpdateState.Available(it) } ?: UpdateState.UpToDate
+            fetch()?.let { info -> downloaded(info)?.let { UpdateState.Ready(info, it) } ?: UpdateState.Available(info) } ?: UpdateState.UpToDate
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             UpdateState.Failed(R.string.update_check_failed)
         }
     }
+
+    /** An APK for [info] that was already downloaded (e.g. in the background) and still passes the check. */
+    suspend fun downloaded(info: UpdateInfo): File? = withContext(Dispatchers.IO) {
+        val f = File(File(context.cacheDir, "updates"), info.apkName)
+        if (!f.isFile) return@withContext null
+        val digest = MessageDigest.getInstance("SHA-256")
+        runCatching { f.inputStream().use { input -> val buf = ByteArray(64 * 1024); while (true) { val n = input.read(buf); if (n < 0) break; digest.update(buf, 0, n) } } }
+            .getOrElse { return@withContext null }
+        f.takeIf { Versions.sha256Hex(digest.digest()).equals(info.sha256, ignoreCase = true) }
+    }
+
+    /** Shows that a background download is about to start (it may wait for the internet). */
+    fun markStarting(info: UpdateInfo) { _state.value = UpdateState.Downloading(info, 0f) }
 
     /** Downloads the APK into the app's private cache and checks its SHA-256 against version.json. */
     suspend fun download(info: UpdateInfo) {

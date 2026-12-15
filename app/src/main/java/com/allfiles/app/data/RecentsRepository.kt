@@ -35,6 +35,7 @@ class RecentsRepository(
     private val context: Context,
     private val dao: RecentDao,
     private val access: FileAccess,
+    private val organize: OrganizeDao? = null,
 ) {
     private val copiesDir = File(context.filesDir, "copies")
 
@@ -46,12 +47,16 @@ class RecentsRepository(
 
     suspend fun updateSize(id: Long, size: Long, modifiedAt: Long) = dao.updateSize(id, size, modifiedAt)
 
-    /** Adds a file picked with ACTION_OPEN_DOCUMENT. Returns the recent id. */
-    suspend fun addPicked(uri: Uri): Long = withContext(Dispatchers.IO) {
-        takePersistablePermission(uri)
+    /**
+     * Adds a file picked with ACTION_OPEN_DOCUMENT (or opened from a library folder). Returns the recent id.
+     * [hidden]: private mode, see [RecentFile.hidden]. A file that's already in Recents stays as it is.
+     */
+    suspend fun addPicked(uri: Uri, hidden: Boolean = false): Long = withContext(Dispatchers.IO) {
+        val existing = dao.findByUri(uri.toString())
+        if (hidden && existing != null && !existing.hidden) return@withContext existing.id
+        if (!hidden) takePersistablePermission(uri)
         val facts = access.facts(uri)
         val type = detect(uri, facts.name, facts.mimeType)
-        val existing = dao.findByUri(uri.toString())
         val recent = RecentFile(
             id = existing?.id ?: 0,
             uri = uri.toString(),
@@ -63,9 +68,21 @@ class RecentsRepository(
             size = facts.size,
             modifiedAt = facts.modifiedAt,
             lastOpened = System.currentTimeMillis(),
+            favorite = existing?.favorite ?: false,
+            folderId = existing?.folderId,
+            hidden = hidden,
         )
-        upsertReturningId(recent).also { dropDuplicatesOf(it) }
+        upsertReturningId(recent).also { if (!hidden) dropDuplicatesOf(it) }
     }
+
+    /** Removes what private mode left behind (called when the app starts). */
+    suspend fun dropHidden() = withContext(Dispatchers.IO) { dao.getHidden().forEach { remove(it) } }
+
+    suspend fun setFavorite(id: Long, favorite: Boolean) = dao.setFavorite(id, favorite)
+    suspend fun setFolder(ids: List<Long>, folderId: Long?) = dao.setFolder(ids, folderId)
+
+    /** After a rename on disk: the recent follows the file. */
+    suspend fun renamed(id: Long, uri: String, name: String) = dao.moveTo(id, uri, name)
 
     private fun takePersistablePermission(uri: Uri) {
         val resolver = context.contentResolver
@@ -113,6 +130,8 @@ class RecentsRepository(
                 modifiedAt = facts.modifiedAt.takeIf { it > 0 } ?: System.currentTimeMillis(),
                 lastOpened = System.currentTimeMillis(),
                 copyPath = copy.absolutePath,
+                favorite = existing?.favorite ?: false,
+                folderId = existing?.folderId,
             )
             recentId = upsertReturningId(recent)
             enforceCopyCap(keep = copy)
@@ -142,6 +161,8 @@ class RecentsRepository(
             size = size,
             modifiedAt = modified,
             lastOpened = System.currentTimeMillis(),
+            favorite = existing?.favorite ?: false,
+            folderId = existing?.folderId,
         )
         val id = upsertReturningId(recent)
         SessionGrants.readableOriginals[id] = uri
@@ -149,8 +170,8 @@ class RecentsRepository(
         return id
     }
 
-    /** Adds a file that already lives in our own storage (e.g. extracted from an archive). */
-    suspend fun addOwnFile(file: File): Long = withContext(Dispatchers.IO) {
+    /** Adds a file that already lives in our own storage (e.g. extracted from an archive). [hidden]: never listed. */
+    suspend fun addOwnFile(file: File, hidden: Boolean = false): Long = withContext(Dispatchers.IO) {
         val uri = Uri.fromFile(file)
         val mime = access.mimeFromName(file.name)
         val type = detect(uri, file.name, mime)
@@ -168,6 +189,9 @@ class RecentsRepository(
                 modifiedAt = file.lastModified(),
                 lastOpened = System.currentTimeMillis(),
                 copyPath = file.absolutePath,
+                favorite = existing?.favorite ?: false,
+                folderId = existing?.folderId,
+                hidden = hidden,
             ),
         )
     }
@@ -246,6 +270,7 @@ class RecentsRepository(
 
     suspend fun remove(recent: RecentFile) = withContext(Dispatchers.IO) {
         dao.delete(recent.id)
+        organize?.clearRecentTags(recent.id)
         recent.copyPath?.let { deleteCopy(it) }
         java.io.File(java.io.File(context.filesDir, "chat"), "${recent.id}.json").delete() // its AI chat
         com.allfiles.app.ui.file.ChatSessions.drop(recent.id)
@@ -257,6 +282,7 @@ class RecentsRepository(
     suspend fun clearAll() = withContext(Dispatchers.IO) {
         val all = dao.getAll()
         dao.deleteAll()
+        organize?.clearAllRecentTags()
         copiesDir.deleteRecursively()
         java.io.File(context.filesDir, "chat").deleteRecursively() // the AI chats
         com.allfiles.app.ui.file.ChatSessions.dropAll()

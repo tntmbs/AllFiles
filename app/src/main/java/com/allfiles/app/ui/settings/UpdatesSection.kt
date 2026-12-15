@@ -100,7 +100,7 @@ fun UpdatesSection() {
             if (!notes.isNullOrBlank()) {
                 Text(notes, style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Content))
             }
-            Button(onClick = { container.appScope.launch { updater.download(s.info) } }, modifier = Modifier.padding(top = 6.dp)) {
+            Button(onClick = { updater.markStarting(s.info); com.allfiles.app.update.UpdateDownloadWorker.start(context, s.info) }, modifier = Modifier.padding(top = 6.dp)) {
                 Text(stringResource(R.string.update_download))
             }
         }

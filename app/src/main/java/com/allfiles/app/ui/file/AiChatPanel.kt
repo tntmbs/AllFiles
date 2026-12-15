@@ -49,6 +49,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -72,6 +73,7 @@ import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.allfiles.app.R
+import com.allfiles.app.appContainer
 import com.allfiles.app.ai.AiPayload
 import com.allfiles.app.ai.ChatErrors
 import com.allfiles.app.ai.ChatMsg
@@ -117,9 +119,59 @@ fun AiChatPanel(
         input = ""
     }
 
+    // Voice typing: the words show while the user speaks; when they stop, the message is sent after a short
+    // countdown they can cancel (unless auto-send is off in Settings).
+    val settings = context.appContainer.settings
+    val autoSend by settings.voiceAutoSend.collectAsState(initial = true)
+    val voiceIn = rememberVoiceInput()
+    var voiceBase by remember { mutableStateOf("") }
+    var countdown by remember { mutableStateOf(false) }
+
+    fun joined(said: String) = (voiceBase.trimEnd() + " " + said).trim().take(ChatLimits_MAX)
+    fun heard(said: String) {
+        if (said.isBlank()) return
+        input = joined(said)
+        if (autoSend && !session.streaming) countdown = true
+    }
+
     val voice = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
-        val said = r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
-        if (!said.isNullOrBlank()) input = (input.trimEnd() + " " + said).trim().take(ChatLimits_MAX)
+        voiceBase = input
+        heard(r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty())
+    }
+    fun systemVoiceScreen() {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, VoiceInput.speechTag(voiceLang))
+            .putExtra(RecognizerIntent.EXTRA_PROMPT, context.getString(R.string.ai_chat_voice_prompt))
+        try { voice.launch(intent) } catch (e: ActivityNotFoundException) { onMessage(R.string.ai_chat_voice_unavailable) }
+    }
+    fun listen() {
+        countdown = false
+        voiceBase = input
+        voiceIn.start(
+            voiceLang,
+            onPartial = { input = joined(it) },
+            onFinal = { heard(it) },
+            onError = { onMessage(it) },
+        )
+    }
+    val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) listen() else systemVoiceScreen() // the system screen needs no permission from us
+    }
+    fun onMic() {
+        when {
+            voiceIn.state != VoiceState.IDLE -> voiceIn.stopListening()
+            !voiceIn.available -> systemVoiceScreen()
+            voiceIn.hasPermission() -> listen()
+            else -> micPermission.launch(android.Manifest.permission.RECORD_AUDIO)
+        }
+    }
+    if (countdown) {
+        LaunchedEffect(Unit) {
+            kotlinx.coroutines.delay(VOICE_SEND_DELAY_MS)
+            countdown = false
+            send(input)
+        }
     }
 
     // Keep the newest message in view while an answer comes in.
@@ -176,16 +228,48 @@ fun AiChatPanel(
                 }
             }
 
+            // Voice status: listening, or about to send (with Cancel).
+            if (voiceIn.state != VoiceState.IDLE || countdown) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        stringResource(
+                            when {
+                                countdown -> R.string.voice_sending
+                                voiceIn.state == VoiceState.LISTENING -> R.string.voice_listening
+                                else -> R.string.voice_thinking
+                            },
+                        ),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = {
+                        if (countdown) countdown = false else voiceIn.stop()
+                    }) { Text(stringResource(R.string.action_cancel)) }
+                }
+                if (countdown) {
+                    val progress = remember { androidx.compose.animation.core.Animatable(0f) }
+                    LaunchedEffect(Unit) {
+                        progress.animateTo(1f, androidx.compose.animation.core.tween(VOICE_SEND_DELAY_MS.toInt(), easing = androidx.compose.animation.core.LinearEasing))
+                    }
+                    LinearProgressIndicator(progress = { progress.value }, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp))
+                }
+            }
+
             // Input
             Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.Bottom) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    IconButton(onClick = {
-                        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (voiceLang == "he") "he-IL" else "en-US")
-                            .putExtra(RecognizerIntent.EXTRA_PROMPT, context.getString(R.string.ai_chat_voice_prompt))
-                        try { voice.launch(intent) } catch (e: ActivityNotFoundException) { onMessage(R.string.ai_chat_voice_unavailable) }
-                    }) { Icon(Icons.Filled.Mic, contentDescription = stringResource(R.string.ai_chat_voice)) }
+                    val listening = voiceIn.state != VoiceState.IDLE
+                    IconButton(onClick = ::onMic) {
+                        Icon(
+                            if (listening) Icons.Filled.Stop else Icons.Filled.Mic,
+                            contentDescription = stringResource(if (listening) R.string.voice_stop else R.string.ai_chat_voice),
+                            tint = if (listening) MaterialTheme.colorScheme.error else androidx.compose.ui.graphics.Color.Unspecified,
+                        )
+                    }
                     // Which language the voice typing listens for.
                     TextButton(
                         onClick = { voiceLang = if (voiceLang == "he") "en" else "he" },
@@ -195,7 +279,7 @@ fun AiChatPanel(
                 }
                 OutlinedTextField(
                     value = input,
-                    onValueChange = { input = it.take(ChatLimits_MAX) },
+                    onValueChange = { countdown = false; input = it.take(ChatLimits_MAX) }, // typing cancels auto-send
                     placeholder = { Text(stringResource(if (canEdit) R.string.ai_chat_hint else R.string.ai_chat_hint_read_only)) },
                     textStyle = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Content),
                     maxLines = 5,
@@ -236,6 +320,9 @@ fun AiChatPanel(
 }
 
 private const val ChatLimits_MAX = com.allfiles.app.ai.ChatLimits.MAX_MESSAGE_CHARS
+
+/** How long the user has to cancel a voice message before it's sent by itself. */
+private const val VOICE_SEND_DELAY_MS = 2000L
 
 private fun apply(session: ChatSession, host: DocumentHost?, m: ChatMsg, onMessage: (Int) -> Unit) {
     val edit = m.edit ?: return

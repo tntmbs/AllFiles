@@ -17,6 +17,9 @@ import java.util.Locale
 object Announcements {
     const val TOPIC = "announcements"
 
+    /** New versions: a silent data message {type: "update"} makes the app check GitHub right away. */
+    const val UPDATES_TOPIC = "updates"
+
     private fun messaging(context: Context): FirebaseMessaging? =
         if (runCatching { FirebaseApp.getApps(context).isNotEmpty() }.getOrDefault(false)) runCatching { FirebaseMessaging.getInstance() }.getOrNull() else null
 
@@ -31,6 +34,10 @@ object Announcements {
     suspend fun sync(context: Context) {
         val fm = messaging(context) ?: return
         val settings = context.appContainer.settings
+        // The updates topic follows the "check for updates" setting.
+        runCatching {
+            if (settings.updatesEnabledNow()) fm.subscribeToTopic(UPDATES_TOPIC).await() else fm.unsubscribeFromTopic(UPDATES_TOPIC).await()
+        }
         val enabled = settings.announcementsEnabledNow()
         val previous = settings.topicLanguage()
         try {
@@ -56,6 +63,10 @@ object Announcements {
 /** Receives announcements and shows them on the Announcements channel. */
 class AllFilesMessagingService : FirebaseMessagingService() {
     override fun onMessageReceived(message: RemoteMessage) {
+        if (message.data["type"] == "update") {
+            com.allfiles.app.update.UpdateWorker.checkNow(this)
+            return
+        }
         // Messages with a "notification" part are shown by Android itself while the app is in the background;
         // this runs for data messages and for any message while the app is open.
         val title = message.notification?.title ?: message.data["title"] ?: return

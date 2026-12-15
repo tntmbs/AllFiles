@@ -42,6 +42,14 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
     companion object {
         private const val NAME = "update-check"
 
+        /** Checks right away (a push said a new version is out). Same rules: once per version, respects the setting. */
+        fun checkNow(context: Context) {
+            val request = androidx.work.OneTimeWorkRequestBuilder<UpdateWorker>()
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                .build()
+            WorkManager.getInstance(context).enqueueUniqueWork("update-check-now", androidx.work.ExistingWorkPolicy.REPLACE, request)
+        }
+
         fun schedule(context: Context) {
             val request = PeriodicWorkRequestBuilder<UpdateWorker>(1, TimeUnit.DAYS)
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())

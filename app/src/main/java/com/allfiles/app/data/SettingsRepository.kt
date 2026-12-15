@@ -33,6 +33,8 @@ class SettingsRepository(private val context: Context) {
     private val aiNoticeKey = booleanPreferencesKey("ai_notice_seen")
     private val lastUpdateCheckKey = longPreferencesKey("last_update_check")
     private val notifiedUpdateKey = intPreferencesKey("notified_update")
+    private val voiceAutoSendKey = booleanPreferencesKey("voice_auto_send")
+    private val privateModeKey = booleanPreferencesKey("private_mode")
 
     private fun <T> flow(key: Preferences.Key<T>, default: T): Flow<T> = store.data.map { it[key] ?: default }
     private suspend fun <T> set(key: Preferences.Key<T>, value: T) { store.edit { it[key] = value } }
@@ -87,4 +89,13 @@ class SettingsRepository(private val context: Context) {
     /** The newest version code we already showed an update notification for. */
     suspend fun notifiedUpdate() = get(notifiedUpdateKey, 0)
     suspend fun setNotifiedUpdate(code: Int) = set(notifiedUpdateKey, code)
+
+    /** Voice messages in the AI chat are sent by themselves when the user stops talking. */
+    val voiceAutoSend: Flow<Boolean> = flow(voiceAutoSendKey, true)
+    suspend fun setVoiceAutoSend(v: Boolean) = set(voiceAutoSendKey, v)
+
+    /** Private mode: files opened now leave no trace in Recents or search. */
+    val privateMode: Flow<Boolean> = flow(privateModeKey, false)
+    suspend fun privateModeNow() = get(privateModeKey, false)
+    suspend fun setPrivateMode(v: Boolean) = set(privateModeKey, v)
 }
