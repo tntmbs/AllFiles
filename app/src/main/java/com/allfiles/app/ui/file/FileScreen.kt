@@ -105,6 +105,7 @@ fun FileScreen(
     onOpenAs: (OpenMode) -> Unit,
     onOpenFile: (Long) -> Unit = {},
     onSignIn: () -> Unit = {},
+    onConvert: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as Application
@@ -264,6 +265,9 @@ fun FileScreen(
                             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                                 if (!editing) {
                                     DropdownMenuItem(text = { Text(stringResource(R.string.action_save_to_device)) }, onClick = { menu = false; saveAsCopy() })
+                                }
+                                if (!editing && com.allfiles.app.files.convert.Converter.targets(file.type.kind, file.type.extension).isNotEmpty()) {
+                                    DropdownMenuItem(text = { Text(stringResource(R.string.action_convert)) }, onClick = { menu = false; onConvert() })
                                 }
                                 DropdownMenuItem(text = { Text(stringResource(R.string.action_open_with)) }, onClick = {
                                     menu = false

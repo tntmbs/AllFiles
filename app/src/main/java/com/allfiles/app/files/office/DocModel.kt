@@ -59,6 +59,8 @@ data class SheetModel(
     val columnCount: Int,
     /** True when the sheet was larger than we show. */
     val truncated: Boolean = false,
+    /** Column A is on the right. */
+    val rtl: Boolean = false,
 )
 
 /** HTML for printing documents, slides and spreadsheets. Every block gets dir="auto" for Hebrew. */
@@ -118,7 +120,7 @@ object OfficeHtml {
     fun sheets(title: String, sheets: List<SheetModel>): String = wrap(title, buildString {
         for (s in sheets) {
             append("<h3 dir=\"auto\">").append(HtmlExport.escape(s.name)).append("</h3>")
-            append(table(s.rows))
+            if (s.rtl) append("<div dir=\"rtl\">").append(table(s.rows)).append("</div>") else append(table(s.rows))
         }
     })
 

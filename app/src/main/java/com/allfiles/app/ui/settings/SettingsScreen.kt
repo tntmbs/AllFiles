@@ -216,6 +216,11 @@ private val LIBRARIES = listOf(
     Library("AndroidX ExifInterface", "Apache License 2.0", "https://developer.android.com/jetpack/androidx/releases/exifinterface"),
     Library("Firebase Authentication & Cloud Messaging", "Apache License 2.0", "https://github.com/firebase/firebase-android-sdk"),
     Library("AndroidX Credential Manager & Google Identity", "Apache License 2.0", "https://developer.android.com/identity/sign-in/credential-manager"),
+    Library("ML Kit document scanner and text recognition", "ML Kit Terms of Service", "https://developers.google.com/ml-kit/terms"),
+    Library("Tesseract OCR and its Hebrew and English models", "Apache License 2.0", "https://github.com/tesseract-ocr/tesseract"),
+    Library("Tesseract4Android", "Apache License 2.0", "https://github.com/adaptech-cz/Tesseract4Android"),
+    Library("Leptonica", "BSD 2-Clause License", "http://www.leptonica.org"),
+    Library("PdfBox-Android", "Apache License 2.0", "https://github.com/TomRoush/PdfBox-Android"),
     Library("OkHttp", "Apache License 2.0", "https://square.github.io/okhttp"),
     Library("kotlinx.serialization", "Apache License 2.0", "https://github.com/Kotlin/kotlinx.serialization"),
 )

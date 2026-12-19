@@ -38,8 +38,18 @@ okhttp = "5.5.1"
 serialization = "1.13.0"
 biometric = "1.1.0"
 zip4j = "2.11.5"
+mlkitScanner = "16.0.0"
+mlkitText = "19.0.1"
+tesseract = "4.9.0"
+camerax = "1.7.0"
 
 [libraries]
+mlkit-document-scanner = { group = "com.google.android.gms", name = "play-services-mlkit-document-scanner", version.ref = "mlkitScanner" }
+mlkit-text-latin = { group = "com.google.android.gms", name = "play-services-mlkit-text-recognition", version.ref = "mlkitText" }
+tesseract = { group = "cz.adaptech.tesseract4android", name = "tesseract4android", version.ref = "tesseract" }
+androidx-camera-camera2 = { group = "androidx.camera", name = "camera-camera2", version.ref = "camerax" }
+androidx-camera-lifecycle = { group = "androidx.camera", name = "camera-lifecycle", version.ref = "camerax" }
+androidx-camera-view = { group = "androidx.camera", name = "camera-view", version.ref = "camerax" }
 androidx-biometric = { group = "androidx.biometric", name = "biometric", version.ref = "biometric" }
 zip4j = { group = "net.lingala.zip4j", name = "zip4j", version.ref = "zip4j" }
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }

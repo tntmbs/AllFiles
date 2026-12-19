@@ -116,6 +116,9 @@ fun HomeScreen(
     onOpenCleaner: () -> Unit = {},
     onOpenTrash: () -> Unit = {},
     onOpenVault: () -> Unit = {},
+    onNewFile: () -> Unit = {},
+    onScan: () -> Unit = {},
+    onConvert: () -> Unit = {},
     vm: HomeViewModel = viewModel(),
 ) {
     val context = LocalContext.current
@@ -236,6 +239,7 @@ fun HomeScreen(
             }
             if (privateMode) item(key = "private") { PrivateModeBanner { vm.setPrivateMode(false) } }
             if (query.isBlank()) {
+                item(key = "create") { CreateRow(onScan = onScan, onNew = onNewFile, onConvert = onConvert) }
                 item(key = "categories") {
                     Categories(onPick = onOpenCategory)
                 }

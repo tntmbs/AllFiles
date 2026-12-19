@@ -51,6 +51,11 @@ object Routes {
     const val TRASH = "trash"
     const val VAULT = "vault"
     const val LIBRARY = "library"
+    const val NEW_FILE = "new"
+    const val CONVERT = "convert?id={id}"
+    const val SCAN = "scan"
+    const val LIVE_SCAN = "scan/live"
+    fun convert(recentId: Long = 0) = "convert?id=$recentId"
     fun category(c: com.allfiles.app.files.FileCategory) = "category/${c.name}"
     fun file(id: Long, mode: OpenMode = OpenMode.AUTO) = "file/$id?mode=${mode.name}"
 }
@@ -107,6 +112,9 @@ fun AppNavHost(incoming: MutableStateFlow<MainActivity.IncomingEvent?>) {
                 onOpenCleaner = { nav.navigate(Routes.CLEANER) },
                 onOpenTrash = { nav.navigate(Routes.TRASH) },
                 onOpenVault = { nav.navigate(Routes.VAULT) },
+                onNewFile = { nav.navigate(Routes.NEW_FILE) },
+                onScan = { nav.navigate(Routes.SCAN) },
+                onConvert = { nav.navigate(Routes.convert()) },
             )
         }
         composable(Routes.CATEGORY, arguments = listOf(navArgument("name") { type = NavType.StringType })) { entry ->
@@ -129,6 +137,19 @@ fun AppNavHost(incoming: MutableStateFlow<MainActivity.IncomingEvent?>) {
         composable(Routes.TRASH) { com.allfiles.app.ui.organize.TrashScreen(onBack = { nav.popBackStack() }) }
         composable(Routes.VAULT) { com.allfiles.app.ui.organize.VaultScreen(onBack = { nav.popBackStack() }, onOpen = { nav.navigate(Routes.file(it)) }) }
         composable(Routes.LIBRARY) { com.allfiles.app.ui.organize.LibraryFoldersScreen(onBack = { nav.popBackStack() }) }
+        composable(Routes.NEW_FILE) {
+            // The new file opens in place of this screen, so Back goes home.
+            com.allfiles.app.ui.create.NewFileScreen(onBack = { nav.popBackStack() }, onOpen = { id -> nav.navigate(Routes.file(id)) { popUpTo(Routes.NEW_FILE) { inclusive = true } } })
+        }
+        composable(Routes.CONVERT, arguments = listOf(navArgument("id") { type = NavType.LongType; defaultValue = 0L })) { entry ->
+            com.allfiles.app.ui.create.ConvertScreen(entry.arguments?.getLong("id") ?: 0L, onBack = { nav.popBackStack() }, onOpen = { nav.navigate(Routes.file(it)) })
+        }
+        composable(Routes.SCAN) {
+            com.allfiles.app.ui.scan.ScanScreen(onBack = { nav.popBackStack() }, onOpen = { nav.navigate(Routes.file(it)) }, onLive = { nav.navigate(Routes.LIVE_SCAN) })
+        }
+        composable(Routes.LIVE_SCAN) {
+            com.allfiles.app.ui.scan.LiveScanScreen(onBack = { nav.popBackStack() }, onOpen = { nav.navigate(Routes.file(it)) })
+        }
         composable(
             Routes.FILE,
             arguments = listOf(
@@ -146,6 +167,7 @@ fun AppNavHost(incoming: MutableStateFlow<MainActivity.IncomingEvent?>) {
                     onOpenAs = { newMode -> nav.navigate(Routes.file(id, newMode)) },
                     onOpenFile = { other -> nav.navigate(Routes.file(other)) },
                     onSignIn = { nav.navigate(Routes.AUTH) },
+                    onConvert = { nav.navigate(Routes.convert(id)) },
                 )
             }
         }

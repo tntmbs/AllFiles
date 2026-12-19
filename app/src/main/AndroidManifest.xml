@@ -7,6 +7,9 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Voice typing in the AI chat (asked only when the microphone button is tapped). -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Scanning (asked only when a scan with the app's own camera starts). Phones without a camera can still install. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <!-- In-app updates from GitHub releases: Android still asks the user before installing. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />

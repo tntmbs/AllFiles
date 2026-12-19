@@ -66,6 +66,9 @@ android {
 
     buildTypes {
         release {
+            // Phones are ARM. Leaving out the x86 libraries (emulators) saves about 26 MB. To try the release build on
+            // an emulator: gradlew assembleRelease -Pallfiles.emulator=true
+            if (findProperty("allfiles.emulator") != "true") ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
@@ -174,6 +177,15 @@ dependencies {
     implementation(libs.googleid)
     implementation(libs.okhttp)
     implementation(libs.kotlinx.serialization.json)
+
+    // Scanning and text recognition. Everything runs on the phone. ML Kit's text recognition has no Hebrew, so
+    // Tesseract (language files in assets/tessdata) does the OCR; ML Kit only speeds up live English.
+    implementation(libs.mlkit.document.scanner)
+    implementation(libs.mlkit.text.latin)
+    implementation(libs.tesseract)
+    implementation(libs.androidx.camera.camera2)
+    implementation(libs.androidx.camera.lifecycle)
+    implementation(libs.androidx.camera.view)
 
     testImplementation(libs.junit)
 }

@@ -58,3 +58,7 @@
 -dontwarn com.tom_roush.pdfbox.filter.JPXFilter
 -keep class com.tom_roush.pdfbox.** { *; }
 -keep class com.tom_roush.fontbox.** { *; }
+
+# ---------------------------------------------------------------- Tesseract (OCR): its native code looks classes up by name
+-keep class com.googlecode.tesseract.android.** { *; }
+-keep class com.googlecode.leptonica.android.** { *; }

@@ -29,6 +29,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -38,10 +39,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -381,12 +384,16 @@ private fun SheetScreen(vm: SheetDocViewModel, file: OpenedFile, onMessage: (Int
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
             )
         }
-        Grid(
-            sheet, vm.isEditing,
-            onCell = { r, c -> action = SheetAction.Cell(r, c) },
-            onRow = { action = SheetAction.RowMenu(it) },
-            onColumn = { action = SheetAction.ColumnMenu(it) },
-        )
+        // A right-to-left sheet starts on the right, whatever the app's language is.
+        val direction = if (sheet.rtl) LayoutDirection.Rtl else LocalLayoutDirection.current
+        CompositionLocalProvider(LocalLayoutDirection provides direction) {
+            Grid(
+                sheet, vm.isEditing,
+                onCell = { r, c -> action = SheetAction.Cell(r, c) },
+                onRow = { action = SheetAction.RowMenu(it) },
+                onColumn = { action = SheetAction.ColumnMenu(it) },
+            )
+        }
     }
 
     when (val a = action) {

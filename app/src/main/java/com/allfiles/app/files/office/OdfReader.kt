@@ -158,10 +158,10 @@ object OdfReader {
 
     // ------------------------------------------------------------------------------------- spreadsheets
 
-    fun readSheets(bytes: ByteArray): List<SheetModel> {
+    fun readSheets(bytes: ByteArray, maxRows: Int = SheetIO.MAX_ROWS, maxColumns: Int = SheetIO.MAX_COLUMNS): List<SheetModel> {
         val root = unzip(bytes).content
         return elements(root, TABLE, "table").map { t ->
-            val rows = tableRows(t, SheetIO.MAX_ROWS, SheetIO.MAX_COLUMNS)
+            val rows = tableRows(t, maxRows, maxColumns)
             // Trim trailing empty rows and columns (ODS files often repeat empty rows to the sheet's end).
             val trimmed = rows.map { r -> r.dropLastWhile { it.isEmpty() } }.dropLastWhile { it.isEmpty() }
             SheetModel(t.getAttributeNS(TABLE, "name"), trimmed, trimmed.maxOfOrNull { it.size } ?: 0)

@@ -23,6 +23,9 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DocumentScanner
+import androidx.compose.material.icons.filled.NoteAdd
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.DriveFileRenameOutline
 import androidx.compose.material.icons.filled.Folder
@@ -79,6 +82,30 @@ fun ToolsRow(onSearch: () -> Unit, onClean: () -> Unit, onTrash: () -> Unit, onV
             ToolTile(Icons.Filled.CleaningServices, R.string.tool_clean, Color(0xFF43A047), Modifier.weight(1f), onClean)
             ToolTile(Icons.Filled.Delete, R.string.tool_trash, Color(0xFF757575), Modifier.weight(1f), onTrash)
             ToolTile(Icons.Filled.Shield, R.string.tool_vault, Color(0xFF5E35B1), Modifier.weight(1f), onVault)
+        }
+    }
+}
+
+/** The big Scan button, with New file and Convert below it. */
+@Composable
+fun CreateRow(onScan: () -> Unit, onNew: () -> Unit, onConvert: () -> Unit) {
+    Column(Modifier.padding(horizontal = 14.dp).padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Card(
+            onClick = onScan, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp),
+            colors = CardDefaults.cardColors(containerColor = Color(0xFF00796B), contentColor = Color.White),
+        ) {
+            Row(Modifier.padding(horizontal = 18.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.DocumentScanner, null, modifier = Modifier.size(34.dp))
+                Spacer(Modifier.size(16.dp))
+                Column {
+                    Text(stringResource(R.string.home_scan), style = MaterialTheme.typography.titleLarge)
+                    Text(stringResource(R.string.home_scan_body), style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ToolTile(Icons.Filled.NoteAdd, R.string.new_file_title, Color(0xFFFB8C00), Modifier.weight(1f), onNew)
+            ToolTile(Icons.Filled.SwapHoriz, R.string.convert_title, Color(0xFFD81B60), Modifier.weight(1f), onConvert)
         }
     }
 }

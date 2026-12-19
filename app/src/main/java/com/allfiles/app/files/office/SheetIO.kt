@@ -206,16 +206,16 @@ object SheetIO {
         out.toByteArray()
     }
 
-    /** A snapshot of one sheet for display, capped at [MAX_ROWS] x [MAX_COLUMNS]. */
-    fun snapshot(sheet: Sheet): SheetModel {
+    /** A snapshot of one sheet for display, capped at [maxRows] x [maxColumns]. */
+    fun snapshot(sheet: Sheet, maxRows: Int = MAX_ROWS, maxColumns: Int = MAX_COLUMNS): SheetModel {
         val lastRow = sheet.lastRowNum.coerceAtLeast(-1)
-        val rowsShown = minOf(lastRow + 1, MAX_ROWS)
+        val rowsShown = minOf(lastRow + 1, maxRows)
         var columns = 0
         for (r in 0 until rowsShown) {
             val row = sheet.getRow(r) ?: continue
             columns = maxOf(columns, row.lastCellNum.toInt().coerceAtLeast(0))
         }
-        val cols = minOf(columns, MAX_COLUMNS)
+        val cols = minOf(columns, maxColumns)
         val rows = ArrayList<List<String>>(rowsShown)
         for (r in 0 until rowsShown) {
             val row = sheet.getRow(r)
@@ -225,7 +225,8 @@ object SheetIO {
             name = sheet.sheetName,
             rows = rows,
             columnCount = cols,
-            truncated = lastRow + 1 > MAX_ROWS || columns > MAX_COLUMNS,
+            truncated = lastRow + 1 > maxRows || columns > maxColumns,
+            rtl = runCatching { sheet.isRightToLeft }.getOrDefault(false),
         )
     }
 
