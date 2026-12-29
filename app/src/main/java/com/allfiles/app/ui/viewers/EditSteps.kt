@@ -17,7 +17,7 @@ import com.allfiles.app.R
  * changes with the same tag shortly after each other (typing in one place) count as one step.
  */
 class EditSteps<S>(
-    private val limit: Int = 100,
+    private val limit: () -> Int = { 100 },
     private val now: () -> Long = System::currentTimeMillis,
     private val capture: () -> S,
     private val restore: (S) -> Unit,
@@ -39,7 +39,7 @@ class EditSteps<S>(
         lastAt = t
         if (same) return
         undos.addLast(capture())
-        while (undos.size > limit) undos.removeFirst()
+        while (undos.size > limit()) undos.removeFirst()
         redos.clear()
         update()
     }

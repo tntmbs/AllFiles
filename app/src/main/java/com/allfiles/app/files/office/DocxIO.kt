@@ -450,7 +450,7 @@ object DocxIO {
         out.toByteArray()
     }
 
-    private fun isRtl(text: String): Boolean {
+    fun isRtl(text: String): Boolean {
         for (ch in text) {
             when (Character.getDirectionality(ch)) {
                 Character.DIRECTIONALITY_RIGHT_TO_LEFT, Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC -> return true

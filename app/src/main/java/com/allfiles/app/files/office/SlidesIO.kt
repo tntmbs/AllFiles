@@ -1,5 +1,6 @@
 package com.allfiles.app.files.office
 
+import org.apache.poi.openxml4j.opc.PackagingURIHelper
 import org.apache.poi.hslf.usermodel.HSLFSlideShow
 import org.apache.poi.sl.usermodel.GroupShape
 import org.apache.poi.sl.usermodel.PictureShape
@@ -57,6 +58,7 @@ object SlidesIO {
         shape is TextShape<*, *> && shape !is TableShape<*, *> && (textOf(shape).any { it.isNotBlank() } || isEmptyPlaceholder(shape))
 
     private fun slides(show: SlideShow<*, *>): List<SlideModel> = show.slides.mapIndexed { i, slide ->
+        val shown = HashMap<Any, DocBlock.Picture>()
         val boxes = ArrayList<TextBoxModel>()
         val pictures = ArrayList<DocBlock.Picture>()
         val tables = ArrayList<List<List<String>>>()
@@ -79,7 +81,7 @@ object SlidesIO {
                 }
                 shape is PictureShape<*, *> -> runCatching {
                     val data = shape.pictureData
-                    pictures.add(DocBlock.Picture(data.data, data.contentType))
+                    pictures.add(DocBlock.Picture(data.data, data.contentType).also { shown[shape] = it })
                 }
             }
         }
@@ -87,6 +89,9 @@ object SlidesIO {
         SlideModel(
             number = i + 1, title = title, boxes = boxes, pictures = pictures, tables = tables,
             notes = runCatching { notesText(slide) }.getOrNull(), tableEditable = tableEditable,
+            shapes = (slide as? XSLFSlide)?.let { s -> runCatching { SlideShapes.read(s, textShapes(s), tableShapes(s), shown) }.getOrNull() }.orEmpty(),
+            width = runCatching { show.pageSize.width.toFloat() }.getOrDefault(720f),
+            height = runCatching { show.pageSize.height.toFloat() }.getOrDefault(540f),
         )
     }
 
@@ -239,6 +244,72 @@ object SlidesIO {
         }
     }
 
+    sealed interface ShapeOp {
+        data class Place(val shape: Int, val rect: SlideRect) : ShapeOp
+        data class Delete(val shape: Int) : ShapeOp
+        data class Format(val shape: Int, val change: (TextLook) -> TextLook) : ShapeOp
+        data class AddText(val text: String, val rect: SlideRect) : ShapeOp
+        class AddPicture(val bytes: ByteArray, val mime: String, val rect: SlideRect) : ShapeOp
+    }
+
+    /** Applies pending text changes, then changes what is on slide [index]. Returns the new file, or null when it can't be done. */
+    fun shapeOp(
+        original: ByteArray, index: Int, op: ShapeOp,
+        edits: List<BoxEdit> = emptyList(), cells: List<CellEdit> = emptyList(), notes: List<NotesEdit> = emptyList(),
+    ): ByteArray? {
+        XMLSlideShow(ByteArrayInputStream(original)).use { show ->
+            apply(show, edits, cells, notes)
+            val slide = show.slides.getOrNull(index) ?: return null
+            when (op) {
+                is ShapeOp.Place -> SlideShapes.setPlace(slide.shapes.getOrNull(op.shape) ?: return null, op.rect)
+                is ShapeOp.Delete -> if (!slide.removeShape(slide.shapes.getOrNull(op.shape) ?: return null)) return null
+                is ShapeOp.Format -> SlideShapes.format(slide.shapes.getOrNull(op.shape) as? XSLFTextShape ?: return null, op.change)
+                is ShapeOp.AddText -> {
+                    val sp = CTShape.Factory.parse(textXml(SlideShapes.nextId(slide), op.text), fragment())
+                    setXfrm(sp.spPr.xfrm, op.rect.x.toDouble(), op.rect.y.toDouble(), op.rect.w.toDouble(), op.rect.h.toDouble())
+                    slide.xmlObject.cSld.spTree.addNewSp().set(sp)
+                }
+                is ShapeOp.AddPicture -> {
+                    val type = pictureType(DocBlock.Picture(op.bytes, op.mime)) ?: return null
+                    val id = SlideShapes.nextId(slide)
+                    val rel = addImage(slide, op.bytes, type)
+                    val pic = CTPicture.Factory.parse(pictureXml(id, rel), fragment())
+                    setXfrm(pic.spPr.xfrm, op.rect.x.toDouble(), op.rect.y.toDouble(), op.rect.w.toDouble(), op.rect.h.toDouble())
+                    slide.xmlObject.cSld.spTree.addNewPic().set(pic)
+                }
+            }
+            return bytes(show)
+        }
+    }
+
+    /**
+     * Puts a picture's file into the presentation and links the slide to it. Returns the link's id. (POI's addPicture
+     * needs Java's image reader as soon as there is another picture, and Android doesn't have it.)
+     */
+    private fun addImage(slide: XSLFSlide, bytes: ByteArray, type: org.apache.poi.sl.usermodel.PictureData.PictureType): String {
+        val pkg = slide.packagePart.`package`
+        var n = 1
+        fun name() = PackagingURIHelper.createPartName("/ppt/media/image$n${type.extension}")
+        while (pkg.containPart(name())) n++
+        val part = pkg.createPart(name(), type.contentType)
+        part.outputStream.use { it.write(bytes) }
+        return slide.packagePart.addRelationship(part.partName, TargetMode.INTERNAL, XSLFRelation.IMAGES.relation).id
+    }
+
+    /** A text box; Hebrew and Arabic lines run from the right. */
+    private fun textXml(id: Int, text: String) = buildString {
+        append("<p:sp $NS><p:nvSpPr><p:cNvPr id=\"$id\" name=\"TextBox $id\"/><p:cNvSpPr txBox=\"1\"/><p:nvPr/></p:nvSpPr>")
+        append("<p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"0\" cy=\"0\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom><a:noFill/></p:spPr>")
+        append("<p:txBody><a:bodyPr wrap=\"square\"><a:spAutoFit/></a:bodyPr><a:lstStyle/>")
+        for (line in text.split('\n')) {
+            append("<a:p>")
+            if (DocxIO.isRtl(line)) append("<a:pPr algn=\"r\" rtl=\"1\"/>")
+            if (line.isNotEmpty()) append("<a:r><a:rPr lang=\"en-US\" sz=\"1800\"/><a:t>").append(esc(line)).append("</a:t></a:r>")
+            append("</a:p>")
+        }
+        append("</p:txBody></p:sp>")
+    }
+
     /**
      * A new slide with the layout's placeholders left empty: POI copies the layout's sample text ("Click to
      * edit Master text styles") into them, which PowerPoint only shows as a hint.
@@ -337,8 +408,7 @@ object SlidesIO {
                 for (pic in m.pictures) {
                     val type = pictureType(pic) ?: continue
                     runCatching {
-                        val data = show.addPicture(pic.bytes, type)
-                        val rel = s.addRelation(null, XSLFRelation.IMAGES, data).relationship.id
+                        val rel = addImage(s, pic.bytes, type)
                         val (iw, ih) = ImageSize.of(pic.bytes) ?: (4 to 3)
                         val scale = minOf(w / iw, (each - 6) / ih)
                         val shape = CTPicture.Factory.parse(pictureXml(nextId++, rel), fragment())

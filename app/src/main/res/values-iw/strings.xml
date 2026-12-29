@@ -1038,4 +1038,13 @@
         <item quantity="two">%d שורות מוסתרות</item>
         <item quantity="other">%d שורות מוסתרות</item>
     </plurals>
+    <string name="slide_arrange">סידור ועיצוב</string>
+    <string name="slide_arrange_hint">נגיעה בפריט בוחרת אותו, גרירה מזיזה אותו, וגרירת הידית העגולה משנה את הגודל.</string>
+    <string name="slide_add_text">הוספת טקסט</string>
+    <string name="slide_remove_item">הסרה</string>
+    <string name="slide_item_text">טקסט</string>
+    <string name="slide_item_picture">תמונה</string>
+    <string name="slide_item_table">טבלה</string>
+    <string name="slide_item_other">ציור</string>
+    <string name="slide_resize">שינוי גודל</string>
 </resources>

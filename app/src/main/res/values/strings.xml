@@ -1033,4 +1033,13 @@
         <item quantity="one">%d row is hidden</item>
         <item quantity="other">%d rows are hidden</item>
     </plurals>
+    <string name="slide_arrange">Arrange and format</string>
+    <string name="slide_arrange_hint">Tap something to pick it, drag it to move it, drag the round handle to change its size.</string>
+    <string name="slide_add_text">Add text</string>
+    <string name="slide_remove_item">Remove</string>
+    <string name="slide_item_text">Text</string>
+    <string name="slide_item_picture">Picture</string>
+    <string name="slide_item_table">Table</string>
+    <string name="slide_item_other">Drawing</string>
+    <string name="slide_resize">Change size</string>
 </resources>

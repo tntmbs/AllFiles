@@ -80,6 +80,11 @@ data class SlideModel(
     val notes: String? = null,
     /** For each table: true when its cell texts can be edited (no merged cells). */
     val tableEditable: List<Boolean> = emptyList(),
+    /** Everything on the slide with its place, back to front (.pptx only). */
+    val shapes: List<SlideShapeModel> = emptyList(),
+    /** The slide's size in points. */
+    val width: Float = 720f,
+    val height: Float = 540f,
 )
 
 data class TextBoxModel(val paragraphs: List<String>, val isTitle: Boolean = false, val editable: Boolean = false)
