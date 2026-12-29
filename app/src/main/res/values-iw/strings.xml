@@ -1047,4 +1047,19 @@
     <string name="slide_item_table">טבלה</string>
     <string name="slide_item_other">ציור</string>
     <string name="slide_resize">שינוי גודל</string>
+    <string name="pdf_other_protected">קובץ ה-PDF הזה מוגן בסיסמה או בהגבלות, ולכן אי אפשר להשתמש בעמודים שלו.</string>
+    <string name="pdf_pages_saved">נשמר כקובץ PDF חדש</string>
+    <string name="pdf_sign">חתימה</string>
+    <string name="pdf_sign_hint">חותמים עם האצבע, ואז נוגעים בעמוד במקום הרצוי.</string>
+    <string name="pdf_add_pdf">הוספת PDF</string>
+    <string name="pdf_save_pages">שמירת עמודים</string>
+    <string name="pdf_save_pages_hint">אילו עמודים? לדוגמה: 1-3, 5</string>
+    <string name="pdf_number_pages">מספרי עמודים</string>
+    <string name="pdf_number_top">למעלה</string>
+    <string name="pdf_number_bottom">למטה</string>
+    <string name="pdf_number_first">העמוד הראשון למספור</string>
+    <string name="pdf_number_start">להתחיל לספור מ-</string>
+    <string name="pdf_number_total">הצגת מספר העמודים הכולל (3 / 10)</string>
+    <string name="pdf_watermark">סימן מים</string>
+    <string name="pdf_watermark_diagonal">באלכסון</string>
 </resources>

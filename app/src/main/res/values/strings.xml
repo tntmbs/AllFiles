@@ -1042,4 +1042,19 @@
     <string name="slide_item_table">Table</string>
     <string name="slide_item_other">Drawing</string>
     <string name="slide_resize">Change size</string>
+    <string name="pdf_other_protected">That PDF is protected with a password or restrictions, so its pages can’t be used.</string>
+    <string name="pdf_pages_saved">Saved as a new PDF</string>
+    <string name="pdf_sign">Sign</string>
+    <string name="pdf_sign_hint">Sign with your finger, then tap the page where it should go.</string>
+    <string name="pdf_add_pdf">Add a PDF</string>
+    <string name="pdf_save_pages">Save pages</string>
+    <string name="pdf_save_pages_hint">Which pages? For example: 1-3, 5</string>
+    <string name="pdf_number_pages">Page numbers</string>
+    <string name="pdf_number_top">Top</string>
+    <string name="pdf_number_bottom">Bottom</string>
+    <string name="pdf_number_first">First page to number</string>
+    <string name="pdf_number_start">Start counting from</string>
+    <string name="pdf_number_total">Show how many pages there are (3 / 10)</string>
+    <string name="pdf_watermark">Watermark</string>
+    <string name="pdf_watermark_diagonal">Diagonal</string>
 </resources>

@@ -48,17 +48,21 @@ object PdfTools {
     fun extract(file: File, ranges: List<IntRange>, out: OutputStream) {
         load(file).use { src ->
             if (src.isEncrypted) throw PdfProtectedException()
-            PDDocument(MemoryUsageSetting.setupTempFileOnly()).use { target ->
-                for (r in ranges) for (i in r) {
-                    val from = src.getPage(i)
-                    val page = target.importPage(from)
-                    page.resources = from.resources
-                    page.cropBox = from.cropBox
-                    page.mediaBox = from.mediaBox
-                    page.rotation = from.rotation
-                }
-                target.save(out)
+            extract(src, ranges, out)
+        }
+    }
+
+    fun extract(src: PDDocument, ranges: List<IntRange>, out: OutputStream) {
+        PDDocument(MemoryUsageSetting.setupTempFileOnly()).use { target ->
+            for (r in ranges) for (i in r) {
+                val from = src.getPage(i)
+                val page = target.importPage(from)
+                page.resources = from.resources
+                page.cropBox = from.cropBox
+                page.mediaBox = from.mediaBox
+                page.rotation = from.rotation
             }
+            target.save(out)
         }
     }
 
