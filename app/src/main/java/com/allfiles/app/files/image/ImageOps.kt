@@ -7,10 +7,6 @@ import android.graphics.ColorMatrixColorFilter
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
-import android.text.Layout
-import android.text.StaticLayout
-import android.text.TextDirectionHeuristics
-import android.text.TextPaint
 import java.io.ByteArrayOutputStream
 import java.io.OutputStream
 
@@ -55,8 +51,12 @@ sealed interface ImageOp {
     data class Filter(val kind: FilterKind) : ImageOp
     /** Pen strokes. Points are fractions (0..1) of the picture's width and height; [width] is a fraction of its shorter side. */
     data class Draw(val strokes: List<PenStroke>) : ImageOp
-    /** Text centred on ([x], [y]) (fractions); [size] is a fraction of the picture's shorter side. */
-    data class Text(val text: String, val x: Float, val y: Float, val size: Float, val color: Int, val background: Boolean) : ImageOp
+    /** Texts, shapes and pictures on top, bottom one first. */
+    data class Layers(val layers: List<Layer>) : ImageOp
+    /** Makes a part so unclear that a face or number in it can't be made out again. */
+    data class Blur(val rect: CropRect) : ImageOp
+    /** Turns the picture a little (-45..45 degrees) and cuts off the empty corners. */
+    data class Straighten(val degrees: Float) : ImageOp
 }
 
 enum class FilterKind { GRAYSCALE, SEPIA, INVERT, WARM, COOL }
@@ -76,7 +76,9 @@ object ImageOps {
                 is ImageOp.Adjust -> filtered(bmp, adjustMatrix(op))
                 is ImageOp.Filter -> filtered(bmp, filterMatrix(op.kind))
                 is ImageOp.Draw -> draw(bmp, op.strokes)
-                is ImageOp.Text -> text(bmp, op)
+                is ImageOp.Layers -> layers(bmp, op.layers)
+                is ImageOp.Blur -> blur(bmp, op.rect)
+                is ImageOp.Straighten -> straighten(bmp, op.degrees)
             }
             if (bmp !== source && bmp !== next) bmp.recycle()
             bmp = next
@@ -156,42 +158,51 @@ object ImageOps {
         return out
     }
 
-    private fun text(b: Bitmap, t: ImageOp.Text): Bitmap {
-        if (t.text.isBlank()) return b
+    private fun layers(b: Bitmap, layers: List<Layer>): Bitmap {
+        if (layers.isEmpty()) return b
         val out = mutableCopy(b)
         val canvas = Canvas(out)
-        val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = t.color
-            textSize = (t.size * minOf(out.width, out.height)).coerceAtLeast(4f)
-        }
-        val maxW = (out.width * 0.95f).toInt().coerceAtLeast(1)
-        val natural = t.text.lines().maxOf { paint.measureText(it) }.toInt() + 2
-        val width = natural.coerceIn(1, maxW)
-        val layout = StaticLayout.Builder.obtain(t.text, 0, t.text.length, paint, width)
-            .setAlignment(Layout.Alignment.ALIGN_CENTER)
-            .setTextDirection(TextDirectionHeuristics.FIRSTSTRONG_LTR)
-            .build()
-        val left = (t.x * out.width - width / 2f).coerceIn(0f, (out.width - width).toFloat().coerceAtLeast(0f))
-        val top = (t.y * out.height - layout.height / 2f).coerceIn(0f, (out.height - layout.height).toFloat().coerceAtLeast(0f))
-        if (t.background) {
-            val pad = paint.textSize * 0.25f
-            val bg = Paint().apply { color = if (isDark(t.color)) android.graphics.Color.WHITE else android.graphics.Color.BLACK; alpha = 190 }
-            canvas.drawRect(left - pad, top - pad, left + width + pad, top + layout.height + pad, bg)
-        }
-        canvas.save()
-        canvas.translate(left, top)
-        layout.draw(canvas)
-        canvas.restore()
+        for (l in layers) ImageLayers.draw(canvas, l, out.width.toFloat(), out.height.toFloat())
         return out
     }
 
-    private fun isDark(c: Int): Boolean =
+    private fun blur(b: Bitmap, r: CropRect): Bitmap {
+        val part = cut(b, r)
+        // Only a few averaged dots of the part are kept, so what was there is really gone.
+        val k = 10f / maxOf(part.width, part.height).coerceAtLeast(10)
+        var small = part
+        while (small.width * 0.5f > part.width * k) small = Bitmap.createScaledBitmap(small, (small.width / 2).coerceAtLeast(1), (small.height / 2).coerceAtLeast(1), true)
+        small = Bitmap.createScaledBitmap(small, (part.width * k).toInt().coerceAtLeast(1), (part.height * k).toInt().coerceAtLeast(1), true)
+        val out = mutableCopy(b)
+        val x = (r.left * b.width).toInt().coerceIn(0, b.width - 1)
+        val y = (r.top * b.height).toInt().coerceIn(0, b.height - 1)
+        val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply { xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.SRC) }
+        Canvas(out).drawBitmap(small, null, android.graphics.Rect(x, y, x + part.width, y + part.height), paint)
+        return out
+    }
+
+    private fun straighten(b: Bitmap, degrees: Float): Bitmap {
+        if (degrees == 0f) return b
+        val (w, h) = insideTurned(b.width.toDouble(), b.height.toDouble(), degrees.toDouble())
+        val out = Bitmap.createBitmap(w.toInt().coerceAtLeast(1), h.toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        canvas.translate(out.width / 2f, out.height / 2f)
+        canvas.rotate(degrees)
+        canvas.drawBitmap(b, -b.width / 2f, -b.height / 2f, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
+        return out
+    }
+
+    fun isDark(c: Int): Boolean =
         (android.graphics.Color.red(c) * 299 + android.graphics.Color.green(c) * 587 + android.graphics.Color.blue(c) * 114) / 1000 < 128
 
     private fun transform(b: Bitmap, m: Matrix): Bitmap = Bitmap.createBitmap(b, 0, 0, b.width, b.height, m, true)
 
     private fun crop(b: Bitmap, r: CropRect): Bitmap {
         if (r.isFull) return b
+        return cut(b, r)
+    }
+
+    private fun cut(b: Bitmap, r: CropRect): Bitmap {
         val x = (r.left * b.width).toInt().coerceIn(0, b.width - 1)
         val y = (r.top * b.height).toInt().coerceIn(0, b.height - 1)
         val w = ((r.right - r.left) * b.width).toInt().coerceIn(1, b.width - x)

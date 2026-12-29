@@ -1062,4 +1062,18 @@
     <string name="pdf_number_total">הצגת מספר העמודים הכולל (3 / 10)</string>
     <string name="pdf_watermark">סימן מים</string>
     <string name="pdf_watermark_diagonal">באלכסון</string>
+    <string name="image_straighten">יישור התמונה</string>
+    <string name="image_shape">צורה</string>
+    <string name="image_add_picture">הוספת תמונה</string>
+    <string name="image_blur">טשטוש</string>
+    <string name="image_blur_hint">ממקמים את המסגרת על החלק שרוצים לטשטש.</string>
+    <string name="image_layer_hint">גרירה מזיזה. הפינה התחתונה משנה את הגודל, והידית העגולה למעלה מסובבת.</string>
+    <string name="shape_rectangle">מלבן</string>
+    <string name="shape_oval">עיגול</string>
+    <string name="shape_line">קו</string>
+    <string name="shape_arrow">חץ</string>
+    <string name="shape_filled">מלא</string>
+    <string name="layer_remove">הסרה</string>
+    <string name="layer_front">לחזית</string>
+    <string name="layer_done">סיום</string>
 </resources>

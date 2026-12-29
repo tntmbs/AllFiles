@@ -1057,4 +1057,18 @@
     <string name="pdf_number_total">Show how many pages there are (3 / 10)</string>
     <string name="pdf_watermark">Watermark</string>
     <string name="pdf_watermark_diagonal">Diagonal</string>
+    <string name="image_straighten">Straighten</string>
+    <string name="image_shape">Shape</string>
+    <string name="image_add_picture">Add picture</string>
+    <string name="image_blur">Blur</string>
+    <string name="image_blur_hint">Put the frame over the part to blur.</string>
+    <string name="image_layer_hint">Drag to move. The lower corner changes the size and the round handle on top turns it.</string>
+    <string name="shape_rectangle">Rectangle</string>
+    <string name="shape_oval">Circle</string>
+    <string name="shape_line">Line</string>
+    <string name="shape_arrow">Arrow</string>
+    <string name="shape_filled">Filled</string>
+    <string name="layer_remove">Remove</string>
+    <string name="layer_front">To the front</string>
+    <string name="layer_done">Done</string>
 </resources>

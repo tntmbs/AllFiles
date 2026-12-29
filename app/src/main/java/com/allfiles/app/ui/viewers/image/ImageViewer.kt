@@ -1,5 +1,15 @@
 package com.allfiles.app.ui.viewers.image
 
+import com.allfiles.app.files.image.ImageLayers
+import com.allfiles.app.files.image.LayerContent
+import com.allfiles.app.files.image.Layer
+import androidx.compose.material.icons.filled.BlurOn
+import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.Category
+import androidx.compose.material.icons.filled.Straighten
+import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.ui.draw.clipToBounds
+import com.allfiles.app.ui.viewers.EditSteps
 import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
@@ -139,15 +149,33 @@ class ImageDocViewModel(app: Application, private val file: OpenedFile) : Androi
     var penColor by mutableIntStateOf(PEN_COLORS[0])
     var penWidth by mutableFloatStateOf(PEN_WIDTHS[1])
     var highlighter by mutableStateOf(false)
-    /** Text waiting for a tap on the picture. */
-    var pendingText by mutableStateOf<ImageOp.Text?>(null)
+    /** The crop frame is being used to pick a part to blur. */
+    var blurring by mutableStateOf(false)
+    /** Degrees of the Straighten tool, shown live until applied. */
+    var straighten by mutableFloatStateOf(0f)
+    /** Texts, shapes and pictures that can still be moved. They are drawn over [preview]. */
+    var layers by mutableStateOf<List<Layer>>(emptyList())
+        private set
+    var pickedLayer by mutableIntStateOf(-1)
     /** The file is an animated picture: saving keeps only the first frame, so it's always saved as a copy. */
     var animated by mutableStateOf(false)
         private set
 
     private var base: Bitmap? = null
-    private val ops = ArrayList<ImageOp>()
-    private var opCount by mutableIntStateOf(0)
+    private var ops by mutableStateOf<List<ImageOp>>(emptyList())
+
+    private class State(val ops: List<ImageOp>, val layers: List<Layer>)
+    private val history = EditSteps(
+        capture = { State(ops, layers) },
+        restore = { s: State ->
+            val redraw = s.ops != ops
+            ops = s.ops
+            layers = s.layers
+            pickedLayer = -1
+            if (redraw) render()
+        },
+    )
+    val steps: EditSteps<*> get() = history
     private var editingState by mutableStateOf(false)
 
     private suspend fun decode(): Bitmap = withContext(Dispatchers.IO) {
@@ -163,19 +191,48 @@ class ImageDocViewModel(app: Application, private val file: OpenedFile) : Androi
         }
     }
 
+    /** Does [op] on the picture. What is on top of it becomes part of it first (undo makes it movable again). */
     fun add(op: ImageOp) {
-        ops.add(op)
-        opCount = ops.size
+        history.before()
+        ops = ops + (if (layers.isEmpty()) emptyList() else listOf(ImageOp.Layers(layers))) + op
+        layers = emptyList()
+        pickedLayer = -1
         render()
     }
 
-    val canUndo: Boolean get() = opCount > 0
+    fun addLayer(layer: Layer) {
+        history.before()
+        layers = layers + layer
+        pickedLayer = layers.lastIndex
+    }
 
-    fun undo() {
-        if (ops.isEmpty()) return
-        ops.removeAt(ops.size - 1)
-        opCount = ops.size
-        render()
+    /** Moves, resizes or turns the picked layer; one drag is one step. */
+    fun changeLayer(tag: Any, new: Layer) {
+        if (pickedLayer !in layers.indices) return
+        history.before(tag)
+        layers = layers.toMutableList().also { it[pickedLayer] = new }
+    }
+
+    fun removeLayer() {
+        if (pickedLayer !in layers.indices) return
+        history.before()
+        layers = layers.filterIndexed { i, _ -> i != pickedLayer }
+        pickedLayer = -1
+    }
+
+    fun layerToFront() {
+        val l = layers.getOrNull(pickedLayer) ?: return
+        if (pickedLayer == layers.lastIndex) return
+        history.before()
+        layers = layers.filterIndexed { i, _ -> i != pickedLayer } + l
+        pickedLayer = layers.lastIndex
+    }
+
+    fun applyStraighten() {
+        val d = straighten
+        straighten = 0f
+        tool = ImageTool.NONE
+        if (d != 0f) add(ImageOp.Straighten(d))
     }
 
     fun finishDrawing() {
@@ -191,24 +248,19 @@ class ImageDocViewModel(app: Application, private val file: OpenedFile) : Androi
         if (a.brightness != 0 || a.contrast != 0 || a.saturation != 0) add(a)
     }
 
-    fun placeText(x: Float, y: Float) {
-        val t = pendingText ?: return
-        pendingText = null
-        tool = ImageTool.NONE
-        add(t.copy(x = x, y = y))
-    }
-
     fun applyCrop() {
         cropping = false
-        if (!crop.isFull) add(ImageOp.Crop(crop))
+        if (blurring) add(ImageOp.Blur(crop)) else if (!crop.isFull) add(ImageOp.Crop(crop))
+        blurring = false
         crop = CropRect.FULL
     }
 
     private fun render() {
         val b = base ?: return
-        val list = ops.toList()
+        val list = ops
         viewModelScope.launch {
             val result = runCatching { withContext(Dispatchers.Default) { ImageOps.apply(b, list) } }.getOrNull()
+            if (list != ops) return@launch // changed again meanwhile
             if (result != null) preview = result else errorRes = R.string.error_image_edit
         }
     }
@@ -217,7 +269,7 @@ class ImageDocViewModel(app: Application, private val file: OpenedFile) : Androi
 
     override val canEdit: Boolean get() = file.type.canEdit
     override val isEditing: Boolean get() = editingState
-    override val isDirty: Boolean get() = editingState && (opCount > 0 || format != originalFormat)
+    override val isDirty: Boolean get() = editingState && (ops.isNotEmpty() || layers.isNotEmpty() || format != originalFormat)
     override val canOverwrite: Boolean get() = format == originalFormat && !animated
 
     override fun copyTarget(name: String, mime: String?): Pair<String, String> {
@@ -256,11 +308,14 @@ class ImageDocViewModel(app: Application, private val file: OpenedFile) : Androi
         cropping = false
         tool = ImageTool.NONE
         strokes.clear()
-        pendingText = null
+        blurring = false
+        straighten = 0f
         adjust = ImageOp.Adjust(0, 0, 0)
         animated = false
-        ops.clear()
-        opCount = 0
+        ops = emptyList()
+        layers = emptyList()
+        pickedLayer = -1
+        history.clear()
         format = originalFormat ?: ImageFormat.JPG
         preview = null
         base = null
@@ -268,8 +323,9 @@ class ImageDocViewModel(app: Application, private val file: OpenedFile) : Androi
     }
 
     override suspend fun serialize(): ByteArray {
-        val p = preview ?: throw IllegalStateException()
-        val bytes = withContext(Dispatchers.Default) { ImageOps.encode(p, format) }
+        val b = base ?: throw IllegalStateException()
+        val all = ops + ImageOp.Layers(layers)
+        val bytes = withContext(Dispatchers.Default) { ImageOps.encode(ImageOps.apply(b, all), format) }
         return if (format == ImageFormat.JPG) withContext(Dispatchers.IO) { keepExif(bytes) } else bytes
     }
 
@@ -319,10 +375,10 @@ class ImageDocViewModel(app: Application, private val file: OpenedFile) : Androi
     }
 }
 
-enum class ImageTool { NONE, ADJUST, DRAW, TEXT }
+enum class ImageTool { NONE, ADJUST, DRAW, STRAIGHTEN }
 
-private val PEN_COLORS = listOf(0xFFE53935.toInt(), 0xFFFFEB3B.toInt(), 0xFF43A047.toInt(), 0xFF1E88E5.toInt(), 0xFF000000.toInt(), 0xFFFFFFFF.toInt())
-private val PEN_WIDTHS = listOf(0.005f, 0.012f, 0.025f)
+internal val PEN_COLORS = listOf(0xFFE53935.toInt(), 0xFFFFEB3B.toInt(), 0xFF43A047.toInt(), 0xFF1E88E5.toInt(), 0xFF000000.toInt(), 0xFFFFFFFF.toInt())
+internal val PEN_WIDTHS = listOf(0.005f, 0.012f, 0.025f)
 
 @Composable
 fun ImageViewer(file: OpenedFile, onHost: (DocumentHost?) -> Unit) {
@@ -439,6 +495,14 @@ private fun ImageEditor(vm: ImageDocViewModel) {
     val preview = vm.preview
     var resizeDialog by remember { mutableStateOf(false) }
     var textDialog by remember { mutableStateOf(false) }
+    var shapeDialog by remember { mutableStateOf(false) }
+    val pickPicture = com.allfiles.app.ui.viewers.office.rememberPicturePicker { bytes, _ ->
+        val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        if (bmp != null) {
+            val k = 0.5f / maxOf(bmp.width, bmp.height)
+            vm.addLayer(Layer(LayerContent.Picture(bmp), 0.5f, 0.5f, bmp.width * k, bmp.height * k))
+        }
+    }
     Column(Modifier.fillMaxSize()) {
         val note = when {
             vm.animated -> R.string.image_animated_note
@@ -450,9 +514,9 @@ private fun ImageEditor(vm: ImageDocViewModel) {
                 Text(stringResource(note), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(10.dp))
             }
         }
-        if (vm.tool == ImageTool.TEXT) {
+        if (vm.blurring || vm.layers.isNotEmpty()) {
             Surface(color = MaterialTheme.colorScheme.tertiaryContainer, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.image_text_place_hint), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(10.dp))
+                Text(stringResource(if (vm.blurring) R.string.image_blur_hint else R.string.image_layer_hint), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(10.dp))
             }
         }
         Box(Modifier.weight(1f).fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
@@ -465,23 +529,29 @@ private fun ImageEditor(vm: ImageDocViewModel) {
         }
         HorizontalDivider()
         when {
-            vm.cropping -> ConfirmRow(onCancel = { vm.cropping = false; vm.crop = CropRect.FULL }, onApply = { vm.applyCrop() }, applyLabel = R.string.image_apply_crop)
+            vm.cropping -> ConfirmRow(onCancel = { vm.cropping = false; vm.blurring = false; vm.crop = CropRect.FULL }, onApply = { vm.applyCrop() }, applyLabel = if (vm.blurring) R.string.image_blur else R.string.image_apply_crop)
             vm.tool == ImageTool.ADJUST -> AdjustPanel(vm)
             vm.tool == ImageTool.DRAW -> PenPanel(vm)
-            vm.tool == ImageTool.TEXT -> ConfirmRow(onCancel = { vm.pendingText = null; vm.tool = ImageTool.NONE }, onApply = null)
+            vm.tool == ImageTool.STRAIGHTEN -> StraightenPanel(vm)
+            vm.pickedLayer in vm.layers.indices -> LayerPanel(vm)
             else -> {
                 val ready = preview != null && !vm.loadingEdit
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp, vertical = 2.dp)) {
-                    ImgTool(Icons.AutoMirrored.Filled.Undo, R.string.action_undo, vm.canUndo) { vm.undo() }
+                    ImgTool(Icons.AutoMirrored.Filled.Undo, R.string.action_undo, vm.steps.canUndo) { vm.steps.undo() }
+                    ImgTool(Icons.AutoMirrored.Filled.Redo, R.string.action_redo, vm.steps.canRedo) { vm.steps.redo() }
                     ImgTool(Icons.AutoMirrored.Filled.RotateLeft, R.string.image_rotate_left, ready) { vm.add(ImageOp.Rotate(-90)) }
                     ImgTool(Icons.AutoMirrored.Filled.RotateRight, R.string.image_rotate_right, ready) { vm.add(ImageOp.Rotate(90)) }
                     ImgTool(Icons.Filled.Flip, R.string.image_flip_h, ready) { vm.add(ImageOp.FlipHorizontal) }
                     ImgTool(Icons.Filled.Flip, R.string.image_flip_v, ready, rotateIcon = true) { vm.add(ImageOp.FlipVertical) }
                     ImgTool(Icons.Filled.Crop, R.string.image_crop, ready) { vm.cropping = true }
+                    ImgTool(Icons.Filled.Straighten, R.string.image_straighten, ready) { vm.tool = ImageTool.STRAIGHTEN }
                     ImgTool(Icons.Filled.PhotoSizeSelectLarge, R.string.image_resize, ready) { resizeDialog = true }
                     ImgTool(Icons.Filled.Tune, R.string.image_adjust, ready) { vm.tool = ImageTool.ADJUST }
                     ImgTool(Icons.Filled.Brush, R.string.image_draw, ready) { vm.tool = ImageTool.DRAW }
                     ImgTool(Icons.Filled.TextFields, R.string.image_text, ready) { textDialog = true }
+                    ImgTool(Icons.Filled.Category, R.string.image_shape, ready) { shapeDialog = true }
+                    ImgTool(Icons.Filled.AddPhotoAlternate, R.string.image_add_picture, ready, onClick = pickPicture)
+                    ImgTool(Icons.Filled.BlurOn, R.string.image_blur, ready) { vm.crop = CropRect(0.3f, 0.3f, 0.7f, 0.7f); vm.blurring = true; vm.cropping = true }
                 }
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.AutoFixHigh, contentDescription = stringResource(R.string.image_filters), modifier = Modifier.size(20.dp))
@@ -504,11 +574,15 @@ private fun ImageEditor(vm: ImageDocViewModel) {
         }
     }
     if (resizeDialog && preview != null) ResizeDialog(preview.width, preview.height, onDismiss = { resizeDialog = false }) { vm.add(ImageOp.Resize(it)); resizeDialog = false }
-    if (textDialog) TextDialog(onDismiss = { textDialog = false }) { vm.pendingText = it; vm.tool = ImageTool.TEXT; textDialog = false }
+    if (textDialog) TextDialog(onDismiss = { textDialog = false }) { content, size ->
+        vm.preview?.let { p -> vm.addLayer(ImageLayers.text(content, size, p.width, p.height)) }
+        textDialog = false
+    }
+    if (shapeDialog) ShapeDialog(onDismiss = { shapeDialog = false }) { vm.addLayer(it); shapeDialog = false }
 }
 
 @Composable
-private fun ImgTool(icon: ImageVector, label: Int, enabled: Boolean, rotateIcon: Boolean = false, onClick: () -> Unit) {
+internal fun ImgTool(icon: ImageVector, label: Int, enabled: Boolean, rotateIcon: Boolean = false, onClick: () -> Unit) {
     Column(
         Modifier.clickable(enabled = enabled, onClick = onClick).padding(horizontal = 8.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -520,7 +594,7 @@ private fun ImgTool(icon: ImageVector, label: Int, enabled: Boolean, rotateIcon:
 }
 
 @Composable
-private fun ConfirmRow(onCancel: () -> Unit, onApply: (() -> Unit)?, applyLabel: Int = R.string.image_apply) {
+internal fun ConfirmRow(onCancel: () -> Unit, onApply: (() -> Unit)?, applyLabel: Int = R.string.image_apply) {
     Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
         TextButton(onClick = onCancel) { Icon(Icons.Filled.Close, null); Text(stringResource(R.string.action_cancel)) }
         if (onApply != null) TextButton(onClick = onApply) { Icon(Icons.Filled.Check, null); Text(stringResource(applyLabel)) }
@@ -537,18 +611,16 @@ private fun EditCanvas(vm: ImageDocViewModel, bitmap: Bitmap) {
         val filter = if (vm.tool == ImageTool.ADJUST) ImageOps.adjustMatrix(vm.adjust)?.let { ColorFilter.colorMatrix(androidx.compose.ui.graphics.ColorMatrix(it.array)) } else null
         Box(
             (if (wide) Modifier.fillMaxWidth() else Modifier.fillMaxHeight())
-                .aspectRatio(ratio, matchHeightConstraintsFirst = !wide),
+                .aspectRatio(ratio, matchHeightConstraintsFirst = !wide)
+                .clipToBounds(),
         ) {
-            Image(image, contentDescription = null, contentScale = ContentScale.FillBounds, colorFilter = filter, modifier = Modifier.fillMaxSize())
+            Image(image, contentDescription = null, contentScale = ContentScale.FillBounds, colorFilter = filter, modifier = Modifier.fillMaxSize().graphicsLayer { rotationZ = vm.straighten })
             when (vm.tool) {
                 ImageTool.DRAW -> PenLayer(vm)
-                ImageTool.TEXT -> Box(
-                    Modifier.fillMaxSize().pointerInput(Unit) {
-                        detectTapGestures { p -> vm.placeText(p.x / size.width, p.y / size.height) }
-                    },
-                )
+                ImageTool.NONE -> LayerCanvas(vm, interactive = true)
                 else -> {}
             }
+            if (vm.tool != ImageTool.NONE) LayerCanvas(vm, interactive = false)
         }
     }
 }
@@ -591,7 +663,7 @@ private fun PenLayer(vm: ImageDocViewModel) {
 }
 
 @Composable
-private fun ColorDots(selected: Int, onPick: (Int) -> Unit) {
+internal fun ColorDots(selected: Int, onPick: (Int) -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         PEN_COLORS.forEach { c ->
             Box(
@@ -666,7 +738,7 @@ private fun ResizeDialog(width: Int, height: Int, onDismiss: () -> Unit, onDone:
 }
 
 @Composable
-private fun TextDialog(onDismiss: () -> Unit, onDone: (ImageOp.Text) -> Unit) {
+private fun TextDialog(onDismiss: () -> Unit, onDone: (LayerContent.Text, Float) -> Unit) {
     var text by remember { mutableStateOf("") }
     var size by remember { mutableFloatStateOf(0.06f) }
     var color by remember { mutableIntStateOf(PEN_COLORS[5]) }
@@ -694,7 +766,7 @@ private fun TextDialog(onDismiss: () -> Unit, onDone: (ImageOp.Text) -> Unit) {
             }
         },
         confirmButton = {
-            TextButton(enabled = text.isNotBlank(), onClick = { onDone(ImageOp.Text(text.trimEnd(), 0.5f, 0.5f, size, color, background)) }) {
+            TextButton(enabled = text.isNotBlank(), onClick = { onDone(LayerContent.Text(text.trimEnd(), color, background), size) }) {
                 Text(stringResource(R.string.action_ok))
             }
         },
