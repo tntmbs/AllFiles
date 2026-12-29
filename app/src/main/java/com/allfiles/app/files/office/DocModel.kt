@@ -93,7 +93,14 @@ data class SheetModel(
     val truncated: Boolean = false,
     /** Column A is on the right. */
     val rtl: Boolean = false,
-)
+    /** How the cells look, in the shape of [rows]; null = plain. */
+    val looks: List<List<CellLook?>> = emptyList(),
+    val merged: List<CellRange> = emptyList(),
+    /** Rows hidden in the file (by a filter, for example). */
+    val hidden: Set<Int> = emptySet(),
+) {
+    fun look(r: Int, c: Int): CellLook? = looks.getOrNull(r)?.getOrNull(c)
+}
 
 /** HTML for printing documents, slides and spreadsheets. Every block gets dir="auto" for Hebrew. */
 object OfficeHtml {
@@ -157,10 +164,35 @@ object OfficeHtml {
         }
     }, ".slide { border: 1px solid #999; padding: 12px; margin-bottom: 16px; page-break-inside: avoid; }")
 
+    /** A sheet with its cells' looks and merged cells, without the hidden rows. */
+    private fun sheet(s: SheetModel): String = buildString {
+        append("<table>")
+        s.rows.forEachIndexed { r, row ->
+            if (r in s.hidden) return@forEachIndexed
+            append("<tr>")
+            row.forEachIndexed cells@{ c, text ->
+                val m = s.merged.firstOrNull { (r to c) in it }
+                if (m != null && (m.row1 != r || m.col1 != c)) return@cells
+                val l = s.look(r, c)
+                val css = listOfNotNull(
+                    l?.fill?.let { "background:#$it" }, l?.color?.let { "color:#$it" }, if (l?.bold == true) "font-weight:bold" else null,
+                    if (l?.italic == true) "font-style:italic" else null, if (l?.underline == true) "text-decoration:underline" else null,
+                    l?.size?.let { "font-size:${it}pt" }, l?.align?.let { "text-align:${it.name.lowercase()}" },
+                )
+                append("<td dir=\"auto\"")
+                if (m != null) append(" colspan=\"${m.cols.count()}\" rowspan=\"${m.rows.count { it !in s.hidden }}\"")
+                if (css.isNotEmpty()) append(" style=\"${css.joinToString(";")}\"")
+                append(">").append(HtmlExport.escape(text)).append("</td>")
+            }
+            append("</tr>")
+        }
+        append("</table>")
+    }
+
     fun sheets(title: String, sheets: List<SheetModel>): String = wrap(title, buildString {
         for (s in sheets) {
             append("<h3 dir=\"auto\">").append(HtmlExport.escape(s.name)).append("</h3>")
-            if (s.rtl) append("<div dir=\"rtl\">").append(table(s.rows)).append("</div>") else append(table(s.rows))
+            if (s.rtl) append("<div dir=\"rtl\">").append(sheet(s)).append("</div>") else append(sheet(s))
         }
     })
 

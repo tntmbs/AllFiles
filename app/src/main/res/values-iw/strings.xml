@@ -164,7 +164,7 @@
     <string name="format_italic">נטוי</string>
     <string name="format_underline">קו תחתון</string>
     <string name="sheet_truncated">הגיליון גדול: מוצגות רק 5,000 השורות ו-200 העמודות הראשונות.</string>
-    <string name="sheet_edit_hint">הקישו על תא כדי לערוך אותו. הקישו על מספר שורה או על אות של עמודה כדי להוסיף או למחוק שורות ועמודות.</string>
+    <string name="sheet_edit_hint">נגיעה בתא בוחרת אותו, ונגיעה נוספת פותחת אותו לעריכה. לחיצה ארוכה על תא אחר בוחרת את כל מה שביניהם. נגיעה באות של עמודה או במספר של שורה פותחת עוד פעולות.</string>
     <string name="sheet_formula_hint">התחילו ב-= עבור נוסחה, למשל ‎=SUM(A1:A5)</string>
     <string name="sheet_bad_formula">הנוסחה הזו אינה תקינה.</string>
     <string name="sheet_row_n">שורה %1$d</string>
@@ -994,4 +994,48 @@
     <string name="table_remove">הסרת הטבלה</string>
     <string name="picture_width">רוחב</string>
     <string name="picture_remove">הסרת התמונה</string>
+    <string name="sheet_type_here">נגיעה כדי להקליד</string>
+    <string name="sheet_select_row">בחירת השורה</string>
+    <string name="sheet_select_column">בחירת העמודה</string>
+    <string name="sheet_show_rows">הצגה</string>
+    <string name="sheet_hide_rows">הסתרה</string>
+    <string name="sheet_sort">מיון</string>
+    <string name="sheet_sort_up">א עד ת, מהקטן לגדול</string>
+    <string name="sheet_sort_down">ת עד א, מהגדול לקטן</string>
+    <string name="sheet_sort_header">השורה הראשונה היא כותרת</string>
+    <string name="sheet_sort_merged">יש בגיליון תאים ממוזגים ולכן אי אפשר למיין אותו. צריך קודם לפצל אותם.</string>
+    <string name="sheet_filter">סינון</string>
+    <string name="sheet_filter_all">הכול</string>
+    <string name="sheet_filter_empty">(ריק)</string>
+    <string name="sheet_filter_clear">הצגת כל השורות</string>
+    <string name="sheet_merge">מיזוג תאים</string>
+    <string name="sheet_unmerge">פיצול תאים</string>
+    <string name="sheet_merge_note">נשמר רק הטקסט של התא הראשון. ביטול מחזיר את השאר.</string>
+    <string name="sheet_fill_down">מילוי למטה</string>
+    <string name="sheet_fill_across">מילוי לרוחב</string>
+    <string name="sheet_clear">ניקוי תאים</string>
+    <string name="sheet_more">עוד</string>
+    <string name="sheet_copy">העתקה</string>
+    <string name="sheet_cut">גזירה</string>
+    <string name="sheet_paste">הדבקה</string>
+    <string name="sheet_select_all">בחירת הכול</string>
+    <string name="sheet_fill_color">צבע התא</string>
+    <string name="sheet_number_format">תבנית מספר</string>
+    <string name="number_general">כללי</string>
+    <string name="number_plain">1234</string>
+    <string name="number_two">1,234.50</string>
+    <string name="number_percent">אחוזים</string>
+    <string name="number_date">תאריך</string>
+    <string name="number_time">שעה</string>
+    <string name="number_text">טקסט</string>
+    <string name="align_left">שמאל</string>
+    <string name="align_right">ימין</string>
+    <string name="align_auto">אוטומטי</string>
+    <string name="sheet_find_next">הבא</string>
+    <string name="sheet_find_count">%1$d מתוך %2$d</string>
+    <plurals name="sheet_hidden_rows">
+        <item quantity="one">שורה אחת מוסתרת</item>
+        <item quantity="two">%d שורות מוסתרות</item>
+        <item quantity="other">%d שורות מוסתרות</item>
+    </plurals>
 </resources>

@@ -168,7 +168,7 @@
     <string name="format_italic">Italic</string>
     <string name="format_underline">Underline</string>
     <string name="sheet_truncated">This sheet is large: only the first 5,000 rows and 200 columns are shown.</string>
-    <string name="sheet_edit_hint">Tap a cell to edit it. Tap a row number or a column letter to add or delete rows and columns.</string>
+    <string name="sheet_edit_hint">Tap a cell to pick it, tap it again to change it. Press and hold another cell to pick everything up to it. Tap a column letter or row number for more.</string>
     <string name="sheet_formula_hint">Start with = for a formula, e.g. =SUM(A1:A5)</string>
     <string name="sheet_bad_formula">That formula isn\'t valid.</string>
     <string name="sheet_row_n">Row %1$d</string>
@@ -990,4 +990,47 @@
     <string name="table_remove">Remove table</string>
     <string name="picture_width">Width</string>
     <string name="picture_remove">Remove picture</string>
+    <string name="sheet_type_here">Tap to type</string>
+    <string name="sheet_select_row">Select row</string>
+    <string name="sheet_select_column">Select column</string>
+    <string name="sheet_show_rows">Show them</string>
+    <string name="sheet_hide_rows">Hide them</string>
+    <string name="sheet_sort">Sort</string>
+    <string name="sheet_sort_up">A to Z, small to large</string>
+    <string name="sheet_sort_down">Z to A, large to small</string>
+    <string name="sheet_sort_header">The first row is a header</string>
+    <string name="sheet_sort_merged">This sheet has merged cells, so it can’t be sorted. Split them first.</string>
+    <string name="sheet_filter">Filter</string>
+    <string name="sheet_filter_all">All</string>
+    <string name="sheet_filter_empty">(empty)</string>
+    <string name="sheet_filter_clear">Show all rows</string>
+    <string name="sheet_merge">Merge cells</string>
+    <string name="sheet_unmerge">Split cells</string>
+    <string name="sheet_merge_note">Only the first cell’s text is kept. Undo brings the rest back.</string>
+    <string name="sheet_fill_down">Fill down</string>
+    <string name="sheet_fill_across">Fill across</string>
+    <string name="sheet_clear">Clear cells</string>
+    <string name="sheet_more">More</string>
+    <string name="sheet_copy">Copy</string>
+    <string name="sheet_cut">Cut</string>
+    <string name="sheet_paste">Paste</string>
+    <string name="sheet_select_all">Select all</string>
+    <string name="sheet_fill_color">Cell colour</string>
+    <string name="sheet_number_format">Number format</string>
+    <string name="number_general">General</string>
+    <string name="number_plain">1234</string>
+    <string name="number_two">1,234.50</string>
+    <string name="number_percent">Percent</string>
+    <string name="number_date">Date</string>
+    <string name="number_time">Time</string>
+    <string name="number_text">Text</string>
+    <string name="align_left">Left</string>
+    <string name="align_right">Right</string>
+    <string name="align_auto">Automatic</string>
+    <string name="sheet_find_next">Next</string>
+    <string name="sheet_find_count">%1$d of %2$d</string>
+    <plurals name="sheet_hidden_rows">
+        <item quantity="one">%d row is hidden</item>
+        <item quantity="other">%d rows are hidden</item>
+    </plurals>
 </resources>

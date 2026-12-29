@@ -251,9 +251,17 @@ object SheetIO {
         }
         val cols = minOf(columns, maxColumns)
         val rows = ArrayList<List<String>>(rowsShown)
+        val looks = ArrayList<List<CellLook?>>(rowsShown)
+        val known = HashMap<Int, CellLook?>()
+        val plain = CellLook()
+        fun look(cell: Cell?): CellLook? {
+            val style = cell?.cellStyle ?: return null
+            return known.getOrPut(style.index.toInt()) { runCatching { SheetTools.look(sheet.workbook, style) }.getOrNull()?.takeIf { it.copy(format = plain.format) != plain } }
+        }
         for (r in 0 until rowsShown) {
             val row = sheet.getRow(r)
             rows.add(if (row == null) emptyList() else List(minOf(cols, row.lastCellNum.toInt().coerceAtLeast(0))) { c -> display(row.getCell(c)) })
+            looks.add(if (row == null) emptyList() else List(rows.last().size) { c -> look(row.getCell(c)) })
         }
         return SheetModel(
             name = sheet.sheetName,
@@ -261,6 +269,9 @@ object SheetIO {
             columnCount = cols,
             truncated = lastRow + 1 > maxRows || columns > maxColumns,
             rtl = runCatching { sheet.isRightToLeft }.getOrDefault(false),
+            looks = looks,
+            merged = SheetTools.merged(sheet),
+            hidden = SheetTools.hiddenRows(sheet),
         )
     }
 
