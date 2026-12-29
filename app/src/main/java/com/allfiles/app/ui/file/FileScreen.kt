@@ -1,23 +1,11 @@
 package com.allfiles.app.ui.file
 
+import androidx.compose.foundation.layout.consumeWindowInsets
 import android.app.Application
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.material3.VerticalDivider
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -309,63 +297,40 @@ fun FileScreen(
         },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
-        BoxWithConstraints(Modifier.padding(padding).fillMaxSize()) {
-            // Tablets: the chat sits beside the file. Phones: it slides over the file from the end side
-            // (right in English, left in Hebrew).
-            val wide = maxWidth >= 720.dp
-            val showChat = ai.chatOpen && file != null && h?.supportsAiChat == true
-            Row(Modifier.fillMaxSize()) {
-                Box(Modifier.weight(1f).fillMaxHeight()) {
-                    when (val s = state) {
-                        FileState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-                        is FileState.Failed -> ErrorBox(stringResource(s.messageRes), onRetry = { vm.load() })
-                        is FileState.Ready -> {
-                            val f = s.file
-                            when (f.viewer) {
-                                Viewer.TEXT -> TextViewer(f, forcedText = mode == OpenMode.TEXT, onHost = { host = it }, onMessage = { message(it) })
-                                Viewer.TABLE -> CsvViewer(f, onHost = { host = it }, onMessage = { message(it) })
-                                Viewer.HEX -> HexViewer(f, onHost = { host = it })
-                                Viewer.PDF -> PdfViewer(f, onHost = { host = it })
-                                Viewer.DOCUMENT -> DocViewer(f, onHost = { host = it })
-                                Viewer.SHEET -> SheetViewer(f, onHost = { host = it }, onMessage = { message(it) })
-                                Viewer.SLIDES -> SlidesViewer(f, onHost = { host = it })
-                                Viewer.IMAGE -> ImageViewer(f, onHost = { host = it })
-                                Viewer.MEDIA -> MediaViewer(f, onHost = { host = it }, onMessage = { message(it) })
-                                Viewer.ARCHIVE -> ArchiveViewer(f, onHost = { host = it }, onOpenFile = onOpenFile, onMessage = { message(it) })
-                                Viewer.DATABASE -> DatabaseViewer(f, onHost = { host = it }, onMessage = { message(it) })
-                                Viewer.EPUB -> EpubViewer(f, onHost = { host = it })
-                                Viewer.CONTACTS -> ContactsViewer(f, onHost = { host = it }, onMessage = { message(it) })
-                                Viewer.CALENDAR -> CalendarViewer(f, onHost = { host = it }, onMessage = { message(it) })
-                                Viewer.FONT -> FontViewer(f)
-                                Viewer.CANT_OPEN, Viewer.COMING_SOON -> CantOpenScreen(
-                                    file = f,
-                                    onOpenWith = { if (!FileActions.openWith(context, f.readUri, f.facts.mimeType)) message(R.string.error_no_app) },
-                                    onShare = { if (!FileActions.share(context, f.readUri, f.facts.mimeType, f.facts.name)) message(R.string.error_no_app) },
-                                    onOpenAsText = { onOpenAs(OpenMode.TEXT) },
-                                    onOpenHex = { onOpenAs(OpenMode.HEX) },
-                                )
-                            }
-                        }
-                    }
-                }
-                if (showChat && wide) {
-                    VerticalDivider()
-                    AiChatPanel(chat, h, file!!.facts.name, onClose = { ai.chatOpen = false }, onMessage = { message(it) }, modifier = Modifier.width(400.dp).fillMaxHeight())
-                }
-            }
-            if (!wide) {
-                AnimatedVisibility(visible = showChat, enter = fadeIn(), exit = fadeOut()) {
-                    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.32f)).clickable(interactionSource = null, indication = null) { ai.chatOpen = false })
-                }
-                val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-                AnimatedVisibility(
-                    visible = showChat,
-                    enter = slideInHorizontally { if (rtl) -it else it },
-                    exit = slideOutHorizontally { if (rtl) -it else it },
-                    modifier = Modifier.align(Alignment.CenterEnd),
-                ) {
-                    if (file != null) {
-                        AiChatPanel(chat, h, file.facts.name, onClose = { ai.chatOpen = false }, onMessage = { message(it) }, modifier = Modifier.fillMaxHeight().width(minOf(maxWidth * 0.94f, 440.dp)))
+        val showChat = ai.chatOpen && file != null && h?.supportsAiChat == true
+        ChatSplit(
+            showChat,
+            Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize(),
+            chat = { m -> if (file != null) AiChatPanel(chat, h, file.facts.name, onClose = { ai.chatOpen = false }, onMessage = { message(it) }, modifier = m) },
+        ) {
+            when (val s = state) {
+                FileState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                is FileState.Failed -> ErrorBox(stringResource(s.messageRes), onRetry = { vm.load() })
+                is FileState.Ready -> {
+                    val f = s.file
+                    when (f.viewer) {
+                        Viewer.TEXT -> TextViewer(f, forcedText = mode == OpenMode.TEXT, onHost = { host = it }, onMessage = { message(it) })
+                        Viewer.TABLE -> CsvViewer(f, onHost = { host = it }, onMessage = { message(it) })
+                        Viewer.HEX -> HexViewer(f, onHost = { host = it })
+                        Viewer.PDF -> PdfViewer(f, onHost = { host = it })
+                        Viewer.DOCUMENT -> DocViewer(f, onHost = { host = it })
+                        Viewer.SHEET -> SheetViewer(f, onHost = { host = it }, onMessage = { message(it) })
+                        Viewer.SLIDES -> SlidesViewer(f, onHost = { host = it })
+                        Viewer.IMAGE -> ImageViewer(f, onHost = { host = it })
+                        Viewer.MEDIA -> MediaViewer(f, onHost = { host = it }, onMessage = { message(it) })
+                        Viewer.ARCHIVE -> ArchiveViewer(f, onHost = { host = it }, onOpenFile = onOpenFile, onMessage = { message(it) })
+                        Viewer.DATABASE -> DatabaseViewer(f, onHost = { host = it }, onMessage = { message(it) })
+                        Viewer.EPUB -> EpubViewer(f, onHost = { host = it })
+                        Viewer.CONTACTS -> ContactsViewer(f, onHost = { host = it }, onMessage = { message(it) })
+                        Viewer.CALENDAR -> CalendarViewer(f, onHost = { host = it }, onMessage = { message(it) })
+                        Viewer.FONT -> FontViewer(f)
+                        Viewer.CANT_OPEN, Viewer.COMING_SOON -> CantOpenScreen(
+                            file = f,
+                            onOpenWith = { if (!FileActions.openWith(context, f.readUri, f.facts.mimeType)) message(R.string.error_no_app) },
+                            onShare = { if (!FileActions.share(context, f.readUri, f.facts.mimeType, f.facts.name)) message(R.string.error_no_app) },
+                            onOpenAsText = { onOpenAs(OpenMode.TEXT) },
+                            onOpenHex = { onOpenAs(OpenMode.HEX) },
+                        )
                     }
                 }
             }

@@ -942,4 +942,5 @@
         <item quantity="one">Make a PDF from %d picture</item>
         <item quantity="other">Make a PDF from %d pictures</item>
     </plurals>
+    <string name="ai_chat_resize">Drag to resize the chat</string>
 </resources>

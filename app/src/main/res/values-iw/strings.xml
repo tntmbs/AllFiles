@@ -946,4 +946,5 @@
         <item quantity="two">יצירת PDF משתי תמונות</item>
         <item quantity="other">יצירת PDF מ-%d תמונות</item>
     </plurals>
+    <string name="ai_chat_resize">גררו כדי לשנות את גודל הצ\'אט</string>
 </resources>
