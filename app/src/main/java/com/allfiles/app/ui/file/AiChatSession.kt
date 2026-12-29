@@ -72,9 +72,9 @@ class ChatSession(private val context: Context, val recentId: Long) {
 
     /**
      * Sends [text] with the file's current content ([payload], null when it can't be read as text).
-     * [canEdit]: the open viewer can take a changed version back.
+     * [canEdit]: the open viewer can take a changed version back. [part]: which part of the file [payload] is.
      */
-    fun send(text: String, fileName: String, payload: AiPayload?, canEdit: Boolean) {
+    fun send(text: String, fileName: String, payload: AiPayload?, canEdit: Boolean, part: String?) {
         if (streaming || text.isBlank()) return
         val user = ChatMsg(nextId++, ChatMsg.ROLE_USER, text.trim().take(ChatLimits.MAX_MESSAGE_CHARS))
         messages.add(user)
@@ -96,7 +96,7 @@ class ChatSession(private val context: Context, val recentId: Long) {
                     messages = history,
                 )
                 withAiToken(context) { token ->
-                    ChatClient().stream(body, token) { e -> scope.launch { onEvent(answer.id, e, file) }.join() }
+                    ChatClient().stream(body, token) { e -> scope.launch { onEvent(answer.id, e, file, part) }.join() }
                 }
             } catch (e: CancellationException) {
                 update(answer.id) { it.copy(error = it.error ?: ChatErrors.STOPPED) }
@@ -114,14 +114,17 @@ class ChatSession(private val context: Context, val recentId: Long) {
         }
     }
 
-    private fun onEvent(id: Long, e: ChatEvent, sent: AiPayload?) {
+    private fun onEvent(id: Long, e: ChatEvent, sent: AiPayload?, part: String?) {
         when (e) {
             ChatEvent.Start, ChatEvent.Done -> Unit
             is ChatEvent.Delta -> update(id) { it.copy(text = it.text + e.text) }
             is ChatEvent.Edit -> {
                 val p = e.payload.copy(keepCount = sent?.keepCount ?: false)
                 val fits = sent != null && com.allfiles.app.ai.AiResponse(p.format, p.text, p.paragraphs, p.table).matches(sent)
-                update(id) { if (fits) it.copy(edit = p, editState = EditState.PENDING) else it.copy(error = ChatErrors.EDIT_FAILED) }
+                update(id) {
+                    if (fits) it.copy(edit = p, editState = EditState.PENDING, editBase = sent?.fingerprint(), editPart = part)
+                    else it.copy(error = ChatErrors.EDIT_FAILED)
+                }
             }
             ChatEvent.EditFailed -> update(id) { it.copy(error = ChatErrors.EDIT_FAILED) }
             is ChatEvent.Error -> update(id) { it.copy(error = e.code) }
@@ -145,13 +148,13 @@ class ChatSession(private val context: Context, val recentId: Long) {
     }
 
     /** Sends the last question again after a failed answer. */
-    fun retry(fileName: String, payload: AiPayload?, canEdit: Boolean) {
+    fun retry(fileName: String, payload: AiPayload?, canEdit: Boolean, part: String?) {
         if (streaming) return
         val lastUser = messages.indexOfLast { it.isUser }
         if (lastUser < 0) return
         val text = messages[lastUser].text
         while (messages.size > lastUser) messages.removeAt(messages.size - 1)
-        send(text, fileName, payload, canEdit)
+        send(text, fileName, payload, canEdit, part)
     }
 
     /** Marks [id]'s change as applied; an earlier applied change can no longer be undone. */

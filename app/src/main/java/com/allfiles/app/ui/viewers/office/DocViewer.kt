@@ -51,6 +51,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.allfiles.app.R
+import com.allfiles.app.ai.ParagraphMatch
 import com.allfiles.app.appContainer
 import com.allfiles.app.files.Kind
 import com.allfiles.app.files.TextCodec
@@ -275,23 +276,26 @@ class DocDocViewModel(app: Application, private val file: OpenedFile) : AndroidV
         beforeAi = items.map { it to (it as? EditItem.Editable)?.para?.snapshot() }
         structureBeforeAi = structureChanged
         val editable = items.filterIsInstance<EditItem.Editable>()
-        // Same position = same paragraph: typing the new text keeps the formatting where text is unchanged.
-        for ((i, item) in editable.withIndex()) {
-            if (i < texts.size) {
-                if (item.para.value.text != texts[i]) item.para.onValueChange(androidx.compose.ui.text.input.TextFieldValue(texts[i]))
+        // Each new text goes into the paragraph it came from, which keeps that paragraph's style and formatting.
+        val from = ParagraphMatch.align(editable.map { it.para.value.text }, texts)
+        val kept = from.filterNotNull().toSet()
+        val firstAt = items.indexOfFirst { it is EditItem.Editable }.let { if (it < 0) items.size else it }
+        var next = firstAt
+        for ((i, text) in texts.withIndex()) {
+            val item = from[i]?.let { editable[it] }
+            if (item != null) {
+                if (item.para.value.text != text) item.para.onValueChange(androidx.compose.ui.text.input.TextFieldValue(text))
+                next = items.indexOf(item) + 1
             } else {
-                items.remove(item)
+                val p = RichPara.empty()
+                p.onValueChange(androidx.compose.ui.text.input.TextFieldValue(text))
+                items.add(next++, EditItem.Editable(p))
                 structureChanged = true
             }
         }
-        var anchor: EditItem? = editable.lastOrNull()?.takeIf { it in items }
-        for (i in editable.size until texts.size) {
-            val p = RichPara.empty()
-            p.onValueChange(androidx.compose.ui.text.input.TextFieldValue(texts[i]))
-            val at = if (anchor == null) items.size else items.indexOf(anchor) + 1
-            val item = EditItem.Editable(p)
-            items.add(at, item)
-            anchor = item
+        for ((i, item) in editable.withIndex()) if (i !in kept) {
+            items.remove(item)
+            if (focused === item.para) focused = null
             structureChanged = true
         }
         return true

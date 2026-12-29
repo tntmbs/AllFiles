@@ -32,6 +32,10 @@ data class ChatMsg(
     /** A change to the file the AI suggested (the whole new content). */
     val edit: AiPayload? = null,
     val editState: String = EditState.NONE,
+    /** [AiPayload.fingerprint] of the content [edit] was made for (null in chats from older versions). */
+    val editBase: String? = null,
+    /** The part of the file [edit] is for (the sheet's name in a spreadsheet), or null for the whole file. */
+    val editPart: String? = null,
     /** Why the answer failed or is incomplete: an [AiErrors] code. */
     val error: String? = null,
     val time: Long = System.currentTimeMillis(),

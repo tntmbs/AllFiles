@@ -115,7 +115,7 @@ fun AiChatPanel(
 
     fun send(text: String) {
         if (text.isBlank() || session.streaming) return
-        session.send(text, fileName, content(), canEdit)
+        session.send(text, fileName, content(), canEdit, host?.aiPart)
         input = ""
     }
 
@@ -208,10 +208,10 @@ fun AiChatPanel(
                                 m = m,
                                 streaming = session.streaming && m === session.messages.lastOrNull(),
                                 canEdit = canEdit,
-                                onPreview = { preview = m },
+                                onPreview = { host?.showAiPart(m.editPart); preview = m },
                                 onApply = { apply(session, host, m, onMessage) },
                                 onUndo = { undo(session, host, m, onMessage) },
-                                onRetry = { session.retry(fileName, content(), canEdit) },
+                                onRetry = { session.retry(fileName, content(), canEdit, host?.aiPart) },
                                 isLastAnswer = m === session.messages.lastOrNull(),
                             )
                         }
@@ -326,7 +326,13 @@ private const val VOICE_SEND_DELAY_MS = 2000L
 
 private fun apply(session: ChatSession, host: DocumentHost?, m: ChatMsg, onMessage: (Int) -> Unit) {
     val edit = m.edit ?: return
+    // Only onto the exact content the AI saw: it sends back all of it, so anything typed since would be lost.
+    if (host != null && !host.showAiPart(m.editPart)) { onMessage(R.string.ai_chat_file_changed); return }
     if (host == null || !host.supportsAi) { onMessage(R.string.ai_chat_cant_edit); return }
+    if (m.editBase == null || runCatching { host.aiContext()?.fingerprint() }.getOrNull() != m.editBase) {
+        onMessage(R.string.ai_chat_file_changed)
+        return
+    }
     if (!runCatching { host.applyAi(edit) }.getOrDefault(false)) { onMessage(R.string.ai_error_bad_result); return }
     session.markApplied(m.id)
     onMessage(R.string.ai_chat_applied)

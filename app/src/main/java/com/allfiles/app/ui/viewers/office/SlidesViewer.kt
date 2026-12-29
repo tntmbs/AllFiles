@@ -294,7 +294,8 @@ class SlidesDocViewModel(app: Application, private val file: OpenedFile) : Andro
     )
 
     override val supportsAiChat: Boolean get() = !loading && errorRes == null && slides.isNotEmpty()
-    override fun aiContext(): AiPayload = AiPayload(
+    /** When editable: exactly the boxes [applyAi] fills, empty ones too, so the answer lines up with them. */
+    override fun aiContext(): AiPayload = if (canEdit) aiPayload() else AiPayload(
         AiPayload.FORMAT_PARAGRAPHS,
         paragraphs = slides.flatMapIndexed { s, slide -> slide.boxes.indices.map { b -> textOf(s, b) } }.filter { it.isNotBlank() },
     )

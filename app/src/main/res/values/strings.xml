@@ -486,6 +486,7 @@
     <string name="ai_chat_applied">Applied. Save the file to keep the change.</string>
     <string name="ai_chat_undone">Change undone</string>
     <string name="ai_chat_cant_edit">The AI can\'t change this kind of file here</string>
+    <string name="ai_chat_file_changed">The file has changed since you asked, so this change wasn\'t applied and nothing you typed was lost. Ask again to get a new one.</string>
     <string name="ai_chat_interrupted">The answer was cut off.</string>
     <string name="ai_chat_edit_failed">The AI\'s change couldn\'t be read, so nothing was changed. Try asking again.</string>
     <string name="ai_chat_stopped">Stopped</string>

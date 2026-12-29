@@ -59,6 +59,15 @@ interface DocumentHost {
     /** True when the AI chat can at least answer questions about this file (it may not be able to change it). */
     val supportsAiChat: Boolean get() = supportsAi
 
-    /** The content the AI chat reads to answer questions (by default the same as [aiPayload]). */
+    /**
+     * The content the AI chat reads to answer questions (by default the same as [aiPayload]). While [supportsAi]
+     * is true it must be complete and in the same shape as [applyAi] takes back.
+     */
     fun aiContext(): com.allfiles.app.ai.AiPayload? = aiPayload()
+
+    /** Which part of the file [aiContext] is about (the open sheet's name), or null when it is the whole file. */
+    val aiPart: String? get() = null
+
+    /** Shows the part a suggested change was made for. False when the file doesn't have it any more. */
+    fun showAiPart(part: String?): Boolean = true
 }

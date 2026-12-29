@@ -24,6 +24,25 @@ data class AiPayload(
             else -> table?.sumOf { row -> row.sumOf { it.length + 1 } } ?: 0
         }
 
+    /**
+     * Identifies this exact content. Kept with a suggested change, so it is only applied to the content the AI
+     * saw and never over something the user typed since.
+     */
+    fun fingerprint(): String {
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        // Each piece goes in with its length, so moving text between cells or paragraphs changes the result.
+        fun add(s: String) {
+            val b = s.toByteArray()
+            md.update("${b.size}:".toByteArray())
+            md.update(b)
+        }
+        add(format)
+        text?.let(::add)
+        paragraphs?.forEach(::add)
+        table?.forEach { row -> md.update("r${row.size}:".toByteArray()); row.forEach(::add) }
+        return md.digest().joinToString("") { "%02x".format(java.util.Locale.ROOT, it) }
+    }
+
     companion object {
         const val FORMAT_TEXT = "text"
         const val FORMAT_PARAGRAPHS = "paragraphs"

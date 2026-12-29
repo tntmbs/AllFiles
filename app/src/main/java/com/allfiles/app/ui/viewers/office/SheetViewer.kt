@@ -267,12 +267,26 @@ class SheetDocViewModel(app: Application, private val file: OpenedFile) : Androi
 
     private var beforeAi: Pair<ByteArray, Boolean>? = null
 
-    override val supportsAi: Boolean get() = canEdit
+    /** Rows of the open sheet the AI gets to read. */
+    private val maxAiRows = 2000
+
+    /** The AI may only change a sheet it sees all of: rows missing from its answer count as deleted. */
+    override val supportsAi: Boolean
+        get() = canEdit && sheets.getOrNull(selected)?.let { !it.truncated && it.rows.size <= maxAiRows } == true
     override val supportsAiChat: Boolean get() = !loading && errorRes == null && sheets.isNotEmpty()
     override fun aiContext(): com.allfiles.app.ai.AiPayload? {
         val sheet = sheets.getOrNull(selected) ?: return null
-        return com.allfiles.app.ai.AiPayload(com.allfiles.app.ai.AiPayload.FORMAT_TABLE, table = sheet.rows.take(2000))
+        return com.allfiles.app.ai.AiPayload(com.allfiles.app.ai.AiPayload.FORMAT_TABLE, table = sheet.rows.take(maxAiRows))
     }
+
+    override val aiPart: String? get() = sheets.getOrNull(selected)?.name
+    override fun showAiPart(part: String?): Boolean {
+        val i = sheets.indexOfFirst { it.name == part }
+        if (i < 0) return false
+        selected = i
+        return true
+    }
+
     override fun aiPayload(): com.allfiles.app.ai.AiPayload? {
         val sheet = sheets.getOrNull(selected) ?: return null
         if (sheet.truncated) return null
