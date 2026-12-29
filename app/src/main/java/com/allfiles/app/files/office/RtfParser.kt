@@ -154,7 +154,7 @@ object RtfParser {
         val out = ArrayList<DocRun>()
         for (r in runs) {
             val last = out.lastOrNull()
-            if (last != null && last.bold == r.bold && last.italic == r.italic && last.underline == r.underline) {
+            if (last != null && last.look == r.look) {
                 out[out.size - 1] = last.copy(text = last.text + r.text)
             } else if (r.text.isNotEmpty()) {
                 out.add(r)

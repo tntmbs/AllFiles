@@ -1,9 +1,16 @@
 package com.allfiles.app.files.office
 
+import org.apache.poi.xwpf.usermodel.IBodyElement
+import org.apache.poi.xwpf.usermodel.ParagraphAlignment
 import org.apache.poi.xwpf.usermodel.UnderlinePatterns
 import org.apache.poi.xwpf.usermodel.XWPFDocument
+import org.apache.poi.xwpf.usermodel.XWPFHyperlinkRun
 import org.apache.poi.xwpf.usermodel.XWPFParagraph
+import org.apache.poi.xwpf.usermodel.XWPFRun
 import org.apache.poi.xwpf.usermodel.XWPFTable
+import org.openxmlformats.schemas.wordprocessingml.x2006.main.CTAbstractNum
+import org.openxmlformats.schemas.wordprocessingml.x2006.main.CTRPr
+import org.openxmlformats.schemas.wordprocessingml.x2006.main.STNumberFormat
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.util.IdentityHashMap
@@ -17,27 +24,45 @@ import java.util.IdentityHashMap
  */
 object DocxIO {
 
-    fun read(bytes: ByteArray): List<DocBlock> = XWPFDocument(ByteArrayInputStream(bytes)).use { doc -> blocks(doc) }
+    fun read(bytes: ByteArray): List<DocBlock> = readPlaced(bytes).map { it.block }
 
-    private fun blocks(doc: XWPFDocument): List<DocBlock> {
+    /** A block and its place in the document's body (a paragraph with a picture gives two blocks with one place). */
+    data class Placed(val block: DocBlock, val body: Int)
+
+    fun readPlaced(bytes: ByteArray): List<Placed> = XWPFDocument(ByteArrayInputStream(bytes)).use { doc -> blocks(doc) }
+
+    private fun look(r: XWPFRun, src: Int): DocRun = DocRun(
+        text = r.toString(),
+        bold = r.isBold,
+        italic = r.isItalic,
+        underline = r.underline != UnderlinePatterns.NONE,
+        strike = r.isStrikeThrough,
+        size = r.fontSizeAsDouble?.toFloat(),
+        color = r.color?.uppercase()?.takeIf { it != "AUTO" && it.length == 6 },
+        link = (r as? XWPFHyperlinkRun)?.let { h -> h.anchor?.takeIf { it.isNotEmpty() }?.let { "#$it" } ?: runCatching { h.getHyperlink(h.document)?.url }.getOrNull() },
+        src = src,
+    )
+
+    private fun alignOf(p: XWPFParagraph): ParaAlign = when (p.alignment) {
+        ParagraphAlignment.CENTER -> ParaAlign.CENTER
+        ParagraphAlignment.RIGHT, ParagraphAlignment.END -> ParaAlign.END
+        ParagraphAlignment.BOTH, ParagraphAlignment.DISTRIBUTE -> ParaAlign.JUSTIFY
+        else -> ParaAlign.START
+    }
+
+    private fun blocks(doc: XWPFDocument): List<Placed> {
         val index = IdentityHashMap<XWPFParagraph, Int>()
         doc.paragraphs.forEachIndexed { i, p -> index[p] = i }
         val tableIndex = IdentityHashMap<XWPFTable, Int>()
         doc.tables.forEachIndexed { i, t -> tableIndex[t] = i }
         val counters = HashMap<String, IntArray>()
-        val out = ArrayList<DocBlock>()
-        for (element in doc.bodyElements) {
+        val out = ArrayList<Placed>()
+        for ((place, element) in doc.bodyElements.withIndex()) {
+            fun MutableList<Placed>.add(b: DocBlock) = add(Placed(b, place))
             when (element) {
                 is XWPFParagraph -> {
                     val pictures = element.runs.flatMap { r -> r.embeddedPictures.mapNotNull { it.pictureData } }
-                    val runs = element.runs.map { r ->
-                        DocRun(
-                            text = r.toString(),
-                            bold = r.isBold,
-                            italic = r.isItalic,
-                            underline = r.underline != UnderlinePatterns.NONE,
-                        )
-                    }
+                    val runs = element.runs.mapIndexed { i, r -> look(r, i) }
                     val text = runs.joinToString("") { it.text }
                     val editable = isEditable(element)
                     if (text.isNotEmpty() || pictures.isEmpty()) {
@@ -48,6 +73,7 @@ object DocxIO {
                                 listPrefix = listPrefix(element, counters),
                                 listLevel = element.numIlvl?.toInt() ?: 0,
                                 editIndex = if (editable) index[element] else null,
+                                align = alignOf(element),
                             ),
                         )
                     }
@@ -65,14 +91,19 @@ object DocxIO {
         return out
     }
 
-    /** A paragraph can be edited when it only holds plain runs of text (no links, fields, pictures...). */
+    /** A paragraph can be edited when it only holds plain runs of text and links (no fields, pictures...). */
     fun isEditable(p: XWPFParagraph): Boolean {
         val ctp = p.ctp
-        if (ctp.sizeOfHyperlinkArray() > 0 || ctp.sizeOfFldSimpleArray() > 0 || ctp.sizeOfSdtArray() > 0 ||
+        if (ctp.sizeOfFldSimpleArray() > 0 || ctp.sizeOfSdtArray() > 0 ||
             ctp.sizeOfSmartTagArray() > 0 || ctp.sizeOfCustomXmlArray() > 0 || ctp.sizeOfOMathArray() > 0 ||
             ctp.sizeOfOMathParaArray() > 0 || ctp.sizeOfInsArray() > 0 || ctp.sizeOfDelArray() > 0
         ) return false
-        return ctp.rList.all { r ->
+        val linksPlain = ctp.hyperlinkList.all { h ->
+            // Only a plain web address or a place in the document: a link's other settings would be lost.
+            h.sizeOfHyperlinkArray() == 0 && h.sizeOfFldSimpleArray() == 0 && h.sizeOfSdtArray() == 0 && h.sizeOfInsArray() == 0 && h.sizeOfDelArray() == 0 &&
+                h.sizeOfSmartTagArray() == 0 && (h.anchor.isNullOrEmpty() != h.id.isNullOrEmpty())
+        }
+        return linksPlain && (ctp.rList + ctp.hyperlinkList.flatMap { it.rList }).all { r ->
             r.sizeOfDrawingArray() == 0 && r.sizeOfPictArray() == 0 && r.sizeOfObjectArray() == 0 &&
                 r.sizeOfFldCharArray() == 0 && r.sizeOfInstrTextArray() == 0 && r.sizeOfFootnoteReferenceArray() == 0 &&
                 r.sizeOfEndnoteReferenceArray() == 0 && r.sizeOfCommentReferenceArray() == 0
@@ -100,7 +131,7 @@ object DocxIO {
     }
 
     private fun listPrefix(p: XWPFParagraph, counters: HashMap<String, IntArray>): String? {
-        val numId = p.numID ?: return null
+        val numId = p.numID?.takeIf { it.signum() > 0 } ?: return null // 0 = taken out of the style's list
         val level = (p.numIlvl?.toInt() ?: 0).coerceIn(0, 8)
         val fmt = runCatching { p.numFmt }.getOrNull() ?: return "•"
         if (fmt == "bullet" || fmt == "none") return if (fmt == "none") null else "•"
@@ -130,18 +161,34 @@ object DocxIO {
 
     /**
      * One paragraph in the editor. [origIndex] is its index in the original document's paragraph list, or
-     * null for a new paragraph. [changed] tells the writer to rewrite it.
+     * null for a new paragraph. [looks] has the look of every letter. [changed] tells the writer to rewrite the text.
      */
     data class EditPara(
         val origIndex: Int?,
         val text: String,
-        val bold: BooleanArray,
-        val italic: BooleanArray,
-        val underline: BooleanArray,
+        val looks: List<DocLook>,
         val changed: Boolean,
         /** New paragraph style: 0 = body text, 1..3 = heading; null = leave the style as it is. */
         val heading: Int? = null,
-    )
+        /** New alignment, or null to leave it. */
+        val align: ParaAlign? = null,
+        /** New list marker, or null to leave it. */
+        val list: ListKind? = null,
+        val level: Int = 0,
+    ) {
+        constructor(origIndex: Int?, text: String, bold: BooleanArray, italic: BooleanArray, underline: BooleanArray, changed: Boolean, heading: Int? = null) :
+            this(origIndex, text, text.indices.map { DocLook(bold[it], italic[it], underline[it]) }, changed, heading)
+    }
+
+    /** The document's body as the editor shows it, top to bottom. */
+    sealed interface BodyItem {
+        data class Para(val edit: EditPara) : BodyItem
+        /** Something that stays as it is (or a table changed through [EditTable]), by its place in the body. */
+        data class Kept(val body: Int) : BodyItem
+        /** [width] is the part of the page's width it takes (0..1). */
+        class NewPicture(val bytes: ByteArray, val mime: String?, val width: Float) : BodyItem
+        class NewTable(val rows: List<List<String>>) : BodyItem
+    }
 
     /** One row of an edited table: [origRow] is its index in the original table, or null for a new row. */
     data class EditRow(val origRow: Int?, val cells: List<String>, val changed: Boolean)
@@ -149,35 +196,43 @@ object DocxIO {
     /** An edited table ([origIndex] among the body tables). Rows missing from [rows] were deleted; new rows go last. */
     data class EditTable(val origIndex: Int, val rows: List<EditRow>)
 
+    /** Changes only paragraphs and tables; see the other [write]. */
+    fun write(original: ByteArray, edits: List<EditPara>, editableOriginals: Set<Int>, tables: List<EditTable> = emptyList()): ByteArray =
+        writeBody(original, edits.map { BodyItem.Para(it) }, editableOriginals, tables)
+
     /**
-     * Applies the editor's paragraphs to the original document and returns the new file.
-     * [edits] lists the editable paragraphs in order; original editable paragraphs that are missing were deleted.
+     * Applies the editor's content to the original document and returns the new file.
+     * [items] is the body in order; original editable paragraphs that are missing were deleted.
      * [editableOriginals] are the indexes of all paragraphs the editor showed as editable.
      */
-    fun write(original: ByteArray, edits: List<EditPara>, editableOriginals: Set<Int>, tables: List<EditTable> = emptyList()): ByteArray {
+    fun writeBody(original: ByteArray, items: List<BodyItem>, editableOriginals: Set<Int>, tables: List<EditTable> = emptyList()): ByteArray {
         XWPFDocument(ByteArrayInputStream(original)).use { doc ->
             val paras = doc.paragraphs.toList()
+            val body = doc.bodyElements.toList()
             val docTables = doc.tables.toList()
             // 0. Tables first: they don't move paragraphs around.
             for (et in tables) docTables.getOrNull(et.origIndex)?.let { writeTable(it, et) }
-            // 1. Rewrite changed paragraphs and insert new ones after their anchor.
-            var anchor: XWPFParagraph? = null
-            for (e in edits) {
-                if (e.origIndex != null) {
-                    val p = paras.getOrNull(e.origIndex) ?: continue
+            // 1. Rewrite changed paragraphs and put new things after the one before them.
+            var anchor: IBodyElement? = null
+            var lastPara: XWPFParagraph? = null
+            for (item in items) when (item) {
+                is BodyItem.Kept -> body.getOrNull(item.body)?.let { anchor = it }
+                is BodyItem.Para -> {
+                    val e = item.edit
+                    val p = if (e.origIndex != null) paras.getOrNull(e.origIndex) ?: continue else insertAfter(doc, anchor)
+                    if (e.origIndex == null) lastPara?.let { copyParagraphLook(it, p) }
                     if (e.changed) rewrite(p, e)
                     e.heading?.let { setHeading(doc, p, it) }
+                    e.align?.let { p.alignment = when (it) { ParaAlign.START -> ParagraphAlignment.LEFT; ParaAlign.CENTER -> ParagraphAlignment.CENTER; ParaAlign.END -> ParagraphAlignment.RIGHT; ParaAlign.JUSTIFY -> ParagraphAlignment.BOTH } }
+                    e.list?.let { setList(doc, p, it, e.level, anchor as? XWPFParagraph) }
                     anchor = p
-                } else {
-                    val p = insertAfter(doc, anchor, paras.firstOrNull()) ?: continue
-                    anchor?.let { copyParagraphLook(it, p) }
-                    rewrite(p, e)
-                    e.heading?.let { setHeading(doc, p, it) }
-                    anchor = p
+                    lastPara = p
                 }
+                is BodyItem.NewPicture -> insertAfter(doc, anchor).let { p -> addPicture(p, item.bytes, item.mime, item.width); anchor = p }
+                is BodyItem.NewTable -> anchor = insertTable(doc, anchor, item.rows)
             }
             // 2. Delete removed paragraphs.
-            val kept = edits.mapNotNull { it.origIndex }.toSet()
+            val kept = items.mapNotNull { (it as? BodyItem.Para)?.edit?.origIndex }.toSet()
             for (i in editableOriginals) {
                 if (i in kept) continue
                 val p = paras.getOrNull(i) ?: continue
@@ -188,6 +243,82 @@ object DocxIO {
             doc.write(out)
             return out.toByteArray()
         }
+    }
+
+    /** A cursor right after [anchor], or at the start of the body; null when there is nothing after it. */
+    private fun <T> at(doc: XWPFDocument, anchor: IBodyElement?, block: (org.apache.xmlbeans.XmlCursor) -> T?): T? {
+        fun xml(e: IBodyElement): org.apache.xmlbeans.XmlObject? = when (e) { is XWPFParagraph -> e.ctp; is XWPFTable -> e.ctTbl; else -> null }
+        val from = anchor?.let(::xml) ?: doc.bodyElements.firstNotNullOfOrNull(::xml) ?: return null
+        val cursor = from.newCursor()
+        return try { if (anchor == null || cursor.toNextSibling()) block(cursor) else null } finally { cursor.dispose() }
+    }
+
+    private fun insertAfter(doc: XWPFDocument, anchor: IBodyElement?): XWPFParagraph =
+        at(doc, anchor) { doc.insertNewParagraph(it) } ?: doc.createParagraph()
+
+    private fun insertTable(doc: XWPFDocument, anchor: IBodyElement?, rows: List<List<String>>): XWPFTable {
+        val cols = rows.maxOf { it.size }
+        val t = at(doc, anchor) { doc.insertNewTbl(it) } ?: doc.createTable()
+        if (t.ctTbl.tblPr?.isSetTblBorders != true) {
+            for (set in listOf(t::setTopBorder, t::setBottomBorder, t::setLeftBorder, t::setRightBorder, t::setInsideHBorder, t::setInsideVBorder)) set(XWPFTable.XWPFBorderType.SINGLE, 4, 0, "808080")
+        }
+        t.setWidth("100%")
+        if (rows.any { row -> row.any { isRtl(it) } }) (t.ctTbl.tblPr ?: t.ctTbl.addNewTblPr()).let { if (!it.isSetBidiVisual) it.addNewBidiVisual() }
+        rows.forEachIndexed { r, cells ->
+            val row = t.getRow(r) ?: t.createRow()
+            while (row.tableCells.size < cols) row.addNewTableCell()
+            for (c in 0 until cols) {
+                val text = cells.getOrElse(c) { "" }
+                val p = row.getCell(c).paragraphs.firstOrNull() ?: row.getCell(c).addParagraph()
+                if (isRtl(text)) (p.ctp.pPr ?: p.ctp.addNewPPr()).let { if (!it.isSetBidi) it.addNewBidi() }
+                if (text.isNotEmpty()) setRunText(p.createRun(), text)
+            }
+        }
+        return t
+    }
+
+    private fun addPicture(p: XWPFParagraph, bytes: ByteArray, mime: String?, width: Float) {
+        val type = pictureType(mime, bytes) ?: throw IllegalArgumentException("picture type")
+        val (w, h) = ImageSize.of(bytes) ?: (400 to 300)
+        val shown = 6.0 * 914400 * width.coerceIn(0.05f, 1f) // the text is about 6 inches wide
+        p.createRun().addPicture(ByteArrayInputStream(bytes), type, "picture", shown.toInt(), (shown * h / w.coerceAtLeast(1)).toInt().coerceAtLeast(1))
+    }
+
+    /** Makes [p] a list item, or a normal paragraph. It joins the list of the paragraph [before] it if that is the same kind. */
+    private fun setList(doc: XWPFDocument, p: XWPFParagraph, kind: ListKind, level: Int, before: XWPFParagraph?) {
+        val ppr = p.ctp.pPr ?: p.ctp.addNewPPr()
+        if (kind == ListKind.NONE) {
+            // 0 = no list, also when the paragraph's style has one.
+            if (ppr.isSetNumPr) ppr.unsetNumPr()
+            ppr.addNewNumPr().addNewNumId().setVal(java.math.BigInteger.ZERO)
+            return
+        }
+        fun isBullet(q: XWPFParagraph) = runCatching { q.numFmt }.getOrNull() == "bullet"
+        val join = before?.takeIf { it.numID != null && it.numID.signum() > 0 && isBullet(it) == (kind == ListKind.BULLET) }?.numID
+        val id = join ?: newList(doc, kind)
+        if (ppr.isSetNumPr) ppr.unsetNumPr()
+        ppr.addNewNumPr().let { n ->
+            n.addNewIlvl().setVal(java.math.BigInteger.valueOf(level.toLong()))
+            n.addNewNumId().setVal(id)
+        }
+        if (ppr.isSetInd) ppr.unsetInd() // the list has its own indents
+    }
+
+    /** Adds a new bulleted or numbered list to the document. Returns its number. */
+    private fun newList(doc: XWPFDocument, kind: ListKind): java.math.BigInteger {
+        val numbering = doc.numbering ?: doc.createNumbering()
+        val ct = CTAbstractNum.Factory.newInstance()
+        ct.abstractNumId = (numbering.abstractNums.mapNotNull { it.ctAbstractNum?.abstractNumId }.maxOrNull() ?: java.math.BigInteger.valueOf(-1)).add(java.math.BigInteger.ONE)
+        for (i in 0..8) {
+            val l = ct.addNewLvl()
+            l.ilvl = java.math.BigInteger.valueOf(i.toLong())
+            l.addNewStart().setVal(java.math.BigInteger.ONE)
+            l.addNewNumFmt().setVal(if (kind == ListKind.BULLET) STNumberFormat.BULLET else STNumberFormat.DECIMAL)
+            l.addNewLvlText().setVal(if (kind == ListKind.BULLET) "•" else "%${i + 1}.")
+            l.addNewLvlJc().setVal(org.openxmlformats.schemas.wordprocessingml.x2006.main.STJc.LEFT)
+            l.addNewPPr().addNewInd().let { it.left = java.math.BigInteger.valueOf(720L * (i + 1)); it.hanging = java.math.BigInteger.valueOf(360) }
+        }
+        return numbering.addNum(numbering.addAbstractNum(org.apache.poi.xwpf.usermodel.XWPFAbstractNum(ct)))
     }
 
     private fun writeTable(t: XWPFTable, et: EditTable) {
@@ -219,11 +350,8 @@ object DocxIO {
 
     /** Replaces a paragraph's text, keeping the look of its first run. */
     private fun rewritePlain(p: XWPFParagraph, text: String) {
-        val first = p.runs.firstOrNull()
-        val b = first?.isBold == true
-        val i = first?.isItalic == true
-        val u = (first?.underline ?: UnderlinePatterns.NONE) != UnderlinePatterns.NONE
-        rewrite(p, EditPara(null, text, BooleanArray(text.length) { b }, BooleanArray(text.length) { i }, BooleanArray(text.length) { u }, true))
+        val look = p.runs.firstOrNull()?.let { look(it, 0).look } ?: DocLook()
+        rewrite(p, EditPara(null, text, List(text.length) { look }, true))
     }
 
     /** 0 = body text (the style is removed), 1..6 = "heading N" (added to the document if it has none). */
@@ -278,6 +406,9 @@ object DocxIO {
                     if (r.bold) run.isBold = true
                     if (r.italic) run.isItalic = true
                     if (r.underline) run.underline = UnderlinePatterns.SINGLE
+                    if (r.strike) run.isStrikeThrough = true
+                    r.size?.let { run.setFontSize(it.toDouble()) }
+                    r.color?.let { run.color = it }
                     setRunText(run, r.text)
                 }
             }
@@ -343,58 +474,74 @@ object DocxIO {
         }
     }
 
-    private fun insertAfter(doc: XWPFDocument, anchor: XWPFParagraph?, first: XWPFParagraph?): XWPFParagraph? {
-        if (anchor == null) {
-            if (first == null) return doc.createParagraph()
-            val cursor = first.ctp.newCursor()
-            return try { doc.insertNewParagraph(cursor) } finally { cursor.dispose() }
-        }
-        val cursor = anchor.ctp.newCursor()
-        try {
-            if (cursor.toNextSibling()) return doc.insertNewParagraph(cursor) ?: doc.createParagraph()
-        } finally {
-            cursor.dispose()
-        }
-        return doc.createParagraph()
-    }
-
     private fun copyParagraphLook(from: XWPFParagraph, to: XWPFParagraph) {
         val ppr = from.ctp.pPr ?: return
         // Don't copy heading styles to the new paragraph: users expect "new paragraph" to be body text.
         val style = ppr.pStyle?.getVal()
         if (style != null && HEADING.containsMatchIn(style)) return
-        to.ctp.pPr = ppr.copy() as org.openxmlformats.schemas.wordprocessingml.x2006.main.CTPPr
+        val copy = ppr.copy() as org.openxmlformats.schemas.wordprocessingml.x2006.main.CTPPr
+        if (copy.isSetSectPr) copy.unsetSectPr() // a section must not end twice
+        to.ctp.pPr = copy
     }
 
     private fun rewrite(p: XWPFParagraph, e: EditPara) {
-        val first = p.runs.firstOrNull()
-        val baseRpr = first?.ctr?.rPr?.copy() as org.openxmlformats.schemas.wordprocessingml.x2006.main.CTRPr?
-        val baseBold = first?.isBold ?: false
-        val baseItalic = first?.isItalic ?: false
-        val baseUnderline = (first?.underline ?: UnderlinePatterns.NONE) != UnderlinePatterns.NONE
+        // The original runs' formatting: a letter keeps everything about its run that wasn't changed here.
+        val oldLooks = p.runs.mapIndexed { i, r -> look(r, i).look }
+        val oldRpr = p.runs.map { r -> r.ctr?.rPr?.copy() as CTRPr? }
         for (i in p.runs.size - 1 downTo 0) p.removeRun(i)
+        for (i in p.ctp.sizeOfHyperlinkArray() - 1 downTo 0) p.ctp.removeHyperlink(i)
         // Also drop leftover proofing / bookmark marks between runs: harmless, but keep the XML tidy.
         var start = 0
         val text = e.text
+        fun lookAt(i: Int) = e.looks.getOrNull(i) ?: DocLook()
         while (start < text.length) {
+            val look = lookAt(start)
             var end = start + 1
-            while (end < text.length && e.bold.at(end) == e.bold.at(start) && e.italic.at(end) == e.italic.at(start) &&
-                e.underline.at(end) == e.underline.at(start)
-            ) end++
-            val r = p.createRun()
-            if (baseRpr != null) r.ctr.rPr = baseRpr.copy() as org.openxmlformats.schemas.wordprocessingml.x2006.main.CTRPr
-            val b = e.bold.at(start)
-            val it = e.italic.at(start)
-            val u = e.underline.at(start)
-            if (b != baseBold) r.isBold = b
-            if (it != baseItalic) r.isItalic = it
-            if (u != baseUnderline) r.underline = if (u) UnderlinePatterns.SINGLE else UnderlinePatterns.NONE
+            while (end < text.length && lookAt(end) == look) end++
+            val src = look.src ?: 0
+            val base = oldLooks.getOrNull(src) ?: DocLook()
+            val r = when {
+                look.link == null -> p.createRun()
+                look.link.startsWith("#") -> {
+                    val h = p.ctp.addNewHyperlink()
+                    h.anchor = look.link.substring(1)
+                    XWPFHyperlinkRun(h, h.addNewR(), p)
+                }
+                else -> p.createHyperlinkRun(look.link)
+            }
+            oldRpr.getOrNull(src)?.let { r.ctr.rPr = it.copy() as CTRPr }
+            if (look.link == null && base.link != null) r.ctr.rPr?.let { rpr ->
+                // No longer a link: without the blue and the line under it.
+                while (rpr.sizeOfRStyleArray() > 0) rpr.removeRStyle(0)
+                while (rpr.sizeOfColorArray() > 0) rpr.removeColor(0)
+                while (rpr.sizeOfUArray() > 0) rpr.removeU(0)
+            }
+            val rtl = isRtl(text.substring(start, end))
+            if (look.bold != base.bold) { r.isBold = look.bold; if (rtl) r.isComplexScriptBold = look.bold }
+            if (look.italic != base.italic) { r.isItalic = look.italic; if (rtl) r.isComplexScriptItalic = look.italic }
+            if (look.underline != base.underline) r.underline = if (look.underline) UnderlinePatterns.SINGLE else UnderlinePatterns.NONE
+            if (look.strike != base.strike) r.isStrikeThrough = look.strike
+            if (look.size != base.size) {
+                val rpr = r.ctr.rPr ?: r.ctr.addNewRPr()
+                while (rpr.sizeOfSzArray() > 0) rpr.removeSz(0)
+                while (rpr.sizeOfSzCsArray() > 0) rpr.removeSzCs(0)
+                look.size?.let { v ->
+                    val half = java.math.BigInteger.valueOf(Math.round(v * 2.0))
+                    rpr.addNewSz().setVal(half)
+                    rpr.addNewSzCs().setVal(half)
+                }
+            }
+            if (look.color != base.color || (look.link != null && base.link == null && look.color == null)) {
+                val rpr = r.ctr.rPr ?: r.ctr.addNewRPr()
+                while (rpr.sizeOfColorArray() > 0) rpr.removeColor(0)
+                (look.color ?: if (look.link != null) "0563C1" else null)?.let { r.color = it }
+            }
+            if (look.link != null && base.link == null && !look.underline) r.underline = UnderlinePatterns.SINGLE
             setRunText(r, text.substring(start, end))
             start = end
         }
     }
 
-    private fun BooleanArray.at(i: Int) = i in indices && this[i]
 
     /** Drops characters XML can't hold (control characters, lone surrogates), which would make saving fail. */
     fun xmlSafe(text: String): String {
