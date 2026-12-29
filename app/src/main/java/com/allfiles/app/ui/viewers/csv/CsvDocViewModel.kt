@@ -269,7 +269,7 @@ class CsvDocViewModel(app: Application, private val file: OpenedFile) : AndroidV
     override val supportsAi: Boolean get() = canEdit
     override fun aiPayload() = com.allfiles.app.ai.AiPayload(com.allfiles.app.ai.AiPayload.FORMAT_TABLE, table = rows.toList())
 
-    override fun applyAi(result: com.allfiles.app.ai.AiPayload): Boolean {
+    override suspend fun applyAi(result: com.allfiles.app.ai.AiPayload): Boolean {
         val table = result.table ?: return false
         if (!editingState) startEditing()
         beforeAi = rows.toList() to dirtyState

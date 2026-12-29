@@ -26,8 +26,11 @@ export function numbered(f: FileContent): NumberedFile {
 }
 
 /** The file as the model sees it: "12| line". Paragraphs and rows are JSON, as they can hold line breaks. */
-export function showNumbered(f: NumberedFile): string {
-  return f.items.map((item: string | string[], i: number) => `${i + 1}| ${f.format === "text" ? item : JSON.stringify(item)}`).join("\n");
+export function showNumbered(f: NumberedFile, gaps: number[] = []): string {
+  const out = f.items.map((item: string | string[], i: number) =>
+    `${gaps.includes(i) ? "[…]\n" : ""}${i + 1}| ${f.format === "text" ? item : JSON.stringify(item)}`);
+  if (gaps.includes(f.items.length)) out.push("[…]");
+  return out.join("\n");
 }
 
 const Cell = z.union([z.string(), z.number(), z.boolean(), z.null()]).transform((v) => (v === null ? "" : String(v)));

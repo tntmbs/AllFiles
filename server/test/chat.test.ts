@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { buildChatPrompt, ChatRequest, EDIT_MARKER, MarkerSplitter, parseEdit, streamChat } from "../src/chat";
+import { buildChatPrompt, ChatRequest, EDIT_MARKER, fileSize, MarkerSplitter, parseEdit, streamChat } from "../src/chat";
 import { ProviderError, resetCoolDowns, type Env, type Provider } from "../src/providers";
 import { sseData } from "../src/sse";
 
@@ -109,6 +109,15 @@ describe("edits as numbered changes", () => {
   it("reads JSON whose text holds code fences", () => {
     const code = "```js\nlet a = {};\n```";
     expect(edit(text, [{ from: 1, with: [code] }])).toEqual({ format: "text", text: code + "\nb\nc\nd" });
+  });
+
+  it("marks what was left out and adds the extra text for reading", () => {
+    const p = buildChatPrompt(req({ file: text, gaps: [2, 4], extra: "Sheet Other: 7" }));
+    expect(p).toContain("2| b\n[…]\n3| c\n4| d\n[…]");
+    expect(p).toContain("Sheet Other: 7");
+    expect(p).toContain("large");
+    expect(fileSize(req({ file: text, extra: "123" }))).toBe(10);
+    expect(buildChatPrompt(req({ file: undefined, extra: "abc" }))).not.toContain("could not read");
   });
 
   it("shows the numbers to the model only when it may edit", () => {

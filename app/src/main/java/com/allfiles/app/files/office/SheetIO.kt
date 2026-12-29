@@ -148,6 +148,21 @@ object SheetIO {
 
     private const val MAX_RECALC = 20_000
 
+    /** Every sheet's formulas as "C5: =A1+B1" (at most [max] in all). */
+    fun formulas(wb: Workbook, max: Int = 3000): Map<String, List<String>> {
+        val out = LinkedHashMap<String, List<String>>()
+        var n = 0
+        for (s in 0 until wb.numberOfSheets) {
+            val list = ArrayList<String>()
+            for (row in wb.getSheetAt(s)) for (cell in row) {
+                if (cell.cellType != CellType.FORMULA || n >= max) continue
+                runCatching { list.add("${columnName(cell.columnIndex)}${cell.rowIndex + 1}: =${cell.cellFormula}"); n++ }
+            }
+            if (list.isNotEmpty()) out[wb.getSheetName(s)] = list
+        }
+        return out
+    }
+
     /** Index of the last used column of [sheet] (-1 when empty). */
     fun lastColumn(sheet: Sheet): Int {
         var last = -1

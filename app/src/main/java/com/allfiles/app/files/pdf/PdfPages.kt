@@ -40,6 +40,23 @@ object PdfPages {
 
     fun pageCount(bytes: ByteArray): Int = PDDocument.load(bytes).use { it.numberOfPages }
 
+    /** The words of the PDF, page by page. Null when it has none (scanned pages are pictures). */
+    fun text(bytes: ByteArray, maxChars: Int = 3_000_000): String? = PDDocument.load(bytes).use { doc ->
+        val stripper = com.tom_roush.pdfbox.text.PDFTextStripper()
+        val out = StringBuilder()
+        var any = false
+        for (n in 1..doc.numberOfPages) {
+            if (out.length > maxChars) break
+            stripper.startPage = n
+            stripper.endPage = n
+            val page = runCatching { stripper.getText(doc).trim() }.getOrDefault("")
+            if (page.isEmpty()) continue
+            any = true
+            out.append("[Page ").append(n).append("]\n").append(page).append('\n')
+        }
+        if (any) out.toString() else null
+    }
+
     /** Rotates a page by [degrees] (a multiple of 90; negative turns left). */
     fun rotate(bytes: ByteArray, index: Int, degrees: Int): ByteArray? = edit(bytes) { doc ->
         val page = doc.pages.getOrNull(index) ?: return@edit null

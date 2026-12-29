@@ -8,8 +8,23 @@ object TextDiff {
     enum class Kind { SAME, REMOVED, ADDED }
     data class Line(val kind: Kind, val text: String)
 
-    /** Above this many lines on each side, the comparison would be too slow: show only the new text. */
+    /** Above this many changed lines on each side, a quicker and rougher comparison is used. */
     const val MAX_LINES = 2000
+    private const val MAX_LARGE = 300_000
+
+    /** By the lines [ParagraphMatch] finds unchanged. */
+    private fun large(old: List<String>, new: List<String>): List<Line>? {
+        if (old.size > MAX_LARGE || new.size > MAX_LARGE) return null
+        val out = ArrayList<Line>(old.size + new.size)
+        var o = 0
+        val added = ArrayList<Line>()
+        fun upTo(end: Int) { while (o < end) out.add(Line(Kind.REMOVED, old[o++])); out.addAll(added); added.clear() }
+        ParagraphMatch.unchanged(old, new).forEachIndexed { n, same ->
+            if (same == null) added.add(Line(Kind.ADDED, new[n])) else { upTo(same); out.add(Line(Kind.SAME, new[n])); o = same + 1 }
+        }
+        upTo(old.size)
+        return out
+    }
 
     /** Null when the texts are too long to compare. */
     fun lines(old: List<String>, new: List<String>): List<Line>? {
@@ -21,7 +36,7 @@ object TextDiff {
         while (endOld > start && endNew > start && old[endOld - 1] == new[endNew - 1]) { endOld--; endNew-- }
         val a = old.subList(start, endOld)
         val b = new.subList(start, endNew)
-        if (a.size > MAX_LINES || b.size > MAX_LINES || a.size.toLong() * b.size > 4_000_000L) return null
+        if (a.size > MAX_LINES || b.size > MAX_LINES || a.size.toLong() * b.size > 4_000_000L) return large(old, new)
 
         // Longest common subsequence table, filled from the end.
         val n = a.size

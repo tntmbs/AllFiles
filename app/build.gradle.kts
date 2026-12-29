@@ -189,3 +189,20 @@ dependencies {
 
     testImplementation(libs.junit)
 }
+
+// PdfBox-Android reads its fonts from Android assets; unit tests run without Android and need them on the classpath.
+val pdfTestAssets: Configuration by configurations.creating { isTransitive = false }
+val unpackPdfTestAssets = tasks.register<Sync>("unpackPdfTestAssets") {
+    from({ pdfTestAssets.map { zipTree(it) } }) {
+        include("assets/**")
+        eachFile { path = path.removePrefix("assets/") }
+        includeEmptyDirs = false
+    }
+    into(layout.buildDirectory.dir("pdfTestAssets"))
+}
+dependencies {
+    pdfTestAssets(variantOf(libs.pdfbox.android) { artifactType("aar") })
+}
+afterEvaluate {
+    tasks.withType<Test>().configureEach { classpath += files(unpackPdfTestAssets) }
+}

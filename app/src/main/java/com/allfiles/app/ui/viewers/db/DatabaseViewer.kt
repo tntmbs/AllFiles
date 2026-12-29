@@ -80,6 +80,8 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 private const val PAGE = 200
+/** Rows of the open table the AI chat works with. */
+private const val MAX_AI_ROWS = 4000L
 private const val MAX_DB_BYTES = 300L * 1024 * 1024
 
 /** Databases up to this size can be edited (the saved file is written from memory). */
@@ -221,9 +223,15 @@ class DatabaseViewModel(app: Application, private val file: OpenedFile) : Androi
     override val isDirty: Boolean get() = dirtyState
 
     override fun startEditing() {
-        if (!canEdit || editingState || busy) return
+        viewModelScope.launch { enterEditing() }
+    }
+
+    /** False when the database can't be opened for writing. */
+    private suspend fun enterEditing(): Boolean {
+        if (editingState) return true
+        if (!canEdit || busy) return false
         busy = true
-        viewModelScope.launch {
+        return run {
             try {
                 withContext(Dispatchers.IO) {
                     lock.withLock {
@@ -239,9 +247,11 @@ class DatabaseViewModel(app: Application, private val file: OpenedFile) : Androi
                 }
                 editingState = true
                 reload()
+                true
             } catch (e: Throwable) {
                 android.util.Log.w("AllFiles", "database can't be opened for editing", e)
                 message = R.string.db_cant_edit
+                false
             } finally {
                 busy = false
             }
@@ -249,6 +259,8 @@ class DatabaseViewModel(app: Application, private val file: OpenedFile) : Androi
     }
 
     override fun discardChanges() {
+        beforeAi?.first?.delete()
+        beforeAi = null
         editingState = false
         val wasDirty = dirtyState
         dirtyState = false
@@ -306,6 +318,117 @@ class DatabaseViewModel(app: Application, private val file: OpenedFile) : Androi
 
     suspend fun deleteRow(row: DbRow): String? = change { s, t -> s.delete(t, row.id ?: throw DbRefusedException(null)) }
 
+    // ---- AI chat: reads the tables, and can change the rows of the open one
+
+    override val supportsAiChat: Boolean get() = !loading && errorRes == null && source != null
+    override val supportsAi: Boolean get() = canEdit && !busy && table != null && columns.isNotEmpty() && (!editingState || tableEdit.editable)
+    override val aiPart: String? get() = table
+
+    override suspend fun showAiPart(part: String?): Boolean {
+        if (part == null || part !in tables) return false
+        if (table != part) open(part)
+        loadForAi()
+        return table == part
+    }
+
+    /** The open table's rows on screen under its column names. */
+    override fun aiPayload(): com.allfiles.app.ai.AiPayload? =
+        if (table == null || columns.isEmpty()) null
+        else com.allfiles.app.ai.AiPayload(com.allfiles.app.ai.AiPayload.FORMAT_TABLE, table = listOf(columns) + rows.map { it.cells })
+
+    /** Loads up to [MAX_AI_ROWS] rows of the open table, so the AI isn't limited to the ones scrolled to. */
+    private suspend fun loadForAi() {
+        while (table != null && errorRes == null && (columns.isEmpty() || rows.size < minOf(total, MAX_AI_ROWS))) {
+            val before = rows.size
+            if (!loadingRows) more()
+            while (loadingRows) kotlinx.coroutines.delay(30)
+            if (rows.size == before) return
+        }
+    }
+
+    override suspend fun aiRead(): com.allfiles.app.ai.AiPayload? {
+        if (table == null) return null // everything is in aiExtra then
+        loadForAi()
+        return aiContext()
+    }
+
+    override suspend fun aiExtra(): String? {
+        val s = source ?: return null
+        val open = table
+        val shown = rows.size
+        return withContext(Dispatchers.IO) {
+            lock.withLock {
+                buildString {
+                    append(if (open == null) "A database. Its tables:\n" else "The open table is \"$open\" (its first row above is the column names). All tables of the database:\n")
+                    for (t in s.tables()) {
+                        val n = runCatching { s.rowCount(t) }.getOrDefault(-1)
+                        append("Table \"$t\", $n rows, columns: ").append(runCatching { s.columns(t) }.getOrDefault(emptyList()).joinToString(" | ")).append('\n')
+                        if (t == open) { if (n > shown) append("(only the first $shown rows of it are given)\n"); continue }
+                        if (length > 1_000_000) continue
+                        runCatching { s.rows(t, 0, PAGE) }.getOrDefault(emptyList()).forEach { append(it.cells.joinToString(" | ") { c -> c.take(300) }).append('\n') }
+                        if (n > PAGE) append("(only the first $PAGE rows of it are given)\n")
+                    }
+                }
+            }
+        }
+    }
+
+    /** The database file and whether it had changes before the AI's last change. */
+    private var beforeAi: Pair<File, Boolean>? = null
+
+    /** All of the change or, when the database refuses a part of it, nothing. */
+    override suspend fun applyAi(result: com.allfiles.app.ai.AiPayload): Boolean {
+        val new = result.table ?: return false
+        val name = table ?: return false
+        if (new.firstOrNull() != columns) return false // columns can't be changed this way
+        val shown = rows.size
+        // Rows that weren't part of the change must never count as deleted.
+        if (!enterEditing() || !tableEdit.editable || rows.size != shown) return false
+        val s = source ?: return false
+        val old = rows
+        val cols = columns
+        busy = true
+        return try {
+            withContext(Dispatchers.IO) { lock.withLock { backup() } }
+            val ok = withContext(Dispatchers.IO) {
+                lock.withLock {
+                    runCatching { s.applyRows(name, cols, old, new.drop(1)) }.onFailure { android.util.Log.w("AllFiles", "AI change refused", it) }.isSuccess
+                }
+            }
+            if (ok) { dirtyState = true; reload() } else restore()
+            ok
+        } finally {
+            busy = false
+        }
+    }
+
+    private fun backup() {
+        beforeAi?.first?.delete()
+        val f = File(getApplication<Application>().cacheDir, "dbundo-${System.nanoTime()}")
+        copy!!.copyTo(f, overwrite = true)
+        beforeAi = f to dirtyState
+    }
+
+    private suspend fun restore() {
+        val (f, dirty) = beforeAi ?: return
+        beforeAi = null
+        withContext(Dispatchers.IO) {
+            lock.withLock {
+                runCatching { source?.close() }
+                f.copyTo(copy!!, overwrite = true)
+                f.delete()
+                open(copy!!, writable = editingState)
+            }
+        }
+        dirtyState = dirty
+        tables = withContext(Dispatchers.IO) { lock.withLock { source!!.tables() } }
+        reload()
+    }
+
+    override fun undoAi() {
+        viewModelScope.launch { restore() }
+    }
+
     override suspend fun serialize(): ByteArray = withContext(Dispatchers.IO) {
         lock.withLock { copy?.readBytes() ?: throw IllegalStateException("no copy") }
     }
@@ -334,6 +457,7 @@ class DatabaseViewModel(app: Application, private val file: OpenedFile) : Androi
     override fun onCleared() {
         runCatching { source?.close() }
         copy?.delete()
+        beforeAi?.first?.delete()
     }
 
     companion object {

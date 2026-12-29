@@ -59,4 +59,18 @@ class PdfPagesTest {
         assertArrayEquals(floatArrayOf(100f, 0f, 100f, 100f), PdfPages.toPageSpace(box, 180, r), 0.01f)
         assertArrayEquals(floatArrayOf(150f, 200f, 50f, 200f), PdfPages.toPageSpace(box, 270, r), 0.01f)
     }
+
+    @Test fun readsTheWordsPageByPage() {
+        assertNull(PdfPages.text(pdf()))
+        val bytes = PDDocument().use { doc ->
+            for (word in listOf("first", null, "third")) {
+                val page = PDPage(PDRectangle(300f, 300f)); doc.addPage(page)
+                if (word != null) com.tom_roush.pdfbox.pdmodel.PDPageContentStream(doc, page).use { c ->
+                    c.beginText(); c.setFont(com.tom_roush.pdfbox.pdmodel.font.PDType1Font.HELVETICA, 12f); c.newLineAtOffset(20f, 200f); c.showText(word); c.endText()
+                }
+            }
+            ByteArrayOutputStream().also { doc.save(it) }.toByteArray()
+        }
+        assertEquals("[Page 1]\nfirst\n[Page 3]\nthird\n", PdfPages.text(bytes))
+    }
 }

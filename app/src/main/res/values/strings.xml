@@ -327,7 +327,7 @@
     <string name="ai_error_verify">Confirm your e-mail first: open the link we sent you, then try again.</string>
     <string name="ai_error_sign_in">Your sign-in has expired. Sign in again, then try again.</string>
     <string name="ai_error_busy">The AI is busy right now. Try again in a few minutes.</string>
-    <string name="ai_error_too_large">This file is too large for AI editing (up to 60,000 characters).</string>
+    <string name="ai_error_too_large">This is too much text to send to the AI at once.</string>
     <string name="ai_error_network">No internet connection. Connect and try again.</string>
     <string name="ai_error_bad_result">The AI\'s answer didn\'t fit this file, so nothing was changed. Try again or say it differently.</string>
     <string name="ai_error_failed">The AI edit didn\'t work. Please try again.</string>
@@ -947,4 +947,5 @@
     <string name="ai_chat_delete">Delete chat</string>
     <string name="ai_chat_delete_confirm">Delete “%1$s”? This can\'t be undone.</string>
     <string name="ai_chat_untitled">Chat</string>
+    <string name="ai_chat_partial">This file is large, so the AI read only the parts that fit your question.</string>
 </resources>

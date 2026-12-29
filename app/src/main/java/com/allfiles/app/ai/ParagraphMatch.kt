@@ -28,8 +28,47 @@ object ParagraphMatch {
         var endNew = new.size
         while (endOld > start && endNew > start && old[endOld - 1] == new[endNew - 1]) { endOld--; endNew--; out[endNew] = endOld }
 
-        between(start, endOld, start, endNew, MAX_EXACT, out, { i, j -> if (old[i] == new[j]) 1f else 0f }) { o1, o2, n1, n2 -> gap(out, o1, o2, n1, n2) }
+        fun exact(o1: Int, o2: Int, n1: Int, n2: Int) =
+            between(o1, o2, n1, n2, MAX_EXACT, out, { i, j -> if (old[i] == new[j]) 1f else 0f }) { a, b, c, d -> gap(out, a, b, c, d) }
+        if ((endOld - start).toLong() * (endNew - start) <= MAX_EXACT) {
+            exact(start, endOld, start, endNew)
+        } else {
+            // Too much to compare everything with everything: hold on to the lines that are there only once.
+            var o = start
+            var n = start
+            for ((i, j) in anchors(old, new, start, endOld, endNew)) {
+                exact(o, i, n, j)
+                out[j] = i
+                o = i + 1; n = j + 1
+            }
+            exact(o, endOld, n, endNew)
+        }
         return out.toList()
+    }
+
+    /** Lines that are once in both texts, as many as stay in order: (place in old, place in new). */
+    private fun anchors(old: List<String>, new: List<String>, start: Int, endOld: Int, endNew: Int): List<Pair<Int, Int>> {
+        fun once(l: List<String>, end: Int): Map<String, Int> {
+            val at = HashMap<String, Int>()
+            for (i in start until end) at[l[i]] = if (l[i] in at) -1 else i
+            return at.filterValues { it >= 0 }
+        }
+        val inNew = once(new, endNew)
+        val pairs = once(old, endOld).mapNotNull { (s, i) -> inNew[s]?.let { i to it } }.sortedBy { it.first }
+        // Longest increasing run of places in the new text.
+        val ends = ArrayList<Int>()
+        val before = IntArray(pairs.size) { -1 }
+        for (k in pairs.indices) {
+            var lo = 0
+            var hi = ends.size
+            while (lo < hi) { val mid = (lo + hi) / 2; if (pairs[ends[mid]].second < pairs[k].second) lo = mid + 1 else hi = mid }
+            if (lo > 0) before[k] = ends[lo - 1]
+            if (lo == ends.size) ends.add(k) else ends[lo] = k
+        }
+        val out = ArrayList<Pair<Int, Int>>()
+        var k = ends.lastOrNull() ?: -1
+        while (k >= 0) { out.add(pairs[k]); k = before[k] }
+        return out.reversed()
     }
 
     private const val MAX_EXACT = 4_000_000L

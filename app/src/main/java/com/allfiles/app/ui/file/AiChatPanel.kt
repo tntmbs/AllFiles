@@ -1,5 +1,7 @@
 package com.allfiles.app.ui.file
 
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.material.icons.filled.History
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -117,8 +119,16 @@ fun AiChatPanel(
 
     fun send(text: String) {
         if (text.isBlank() || !session.loaded || session.streaming) return
-        session.send(text, fileName, content(), canEdit, host?.aiPart)
+        session.send(text, fileName, host)
         input = ""
+    }
+
+    val scope = rememberCoroutineScope()
+    var applyingNow by remember { mutableStateOf(false) }
+    fun applying(m: ChatMsg) {
+        if (applyingNow) return
+        applyingNow = true
+        scope.launch { try { apply(session, host, m, onMessage) } finally { applyingNow = false } }
     }
 
     // Voice typing: the words show while the user speaks; when they stop, the message is sent after a short
@@ -215,10 +225,10 @@ fun AiChatPanel(
                                 m = m,
                                 streaming = session.streaming && m === session.messages.lastOrNull(),
                                 canEdit = canEdit,
-                                onPreview = { host?.showAiPart(m.editPart); preview = m },
-                                onApply = { apply(session, host, m, onMessage) },
+                                onPreview = { scope.launch { runCatching { host?.showAiPart(m.editPart) }; preview = m } },
+                                onApply = { applying(m) },
                                 onUndo = { undo(session, host, m, onMessage) },
-                                onRetry = { session.retry(fileName, content(), canEdit, host?.aiPart) },
+                                onRetry = { session.retry(fileName, host) },
                                 isLastAnswer = m === session.messages.lastOrNull(),
                             )
                         }
@@ -314,7 +324,7 @@ fun AiChatPanel(
                 before = remember(m) { if (now != null) content() else m.editFrom ?: content() },
                 after = now ?: edit,
                 canApply = canEdit && open,
-                onApply = { preview = null; apply(session, host, m, onMessage) },
+                onApply = { preview = null; applying(m) },
                 onDismiss = { preview = null },
             )
         }
@@ -326,7 +336,7 @@ private const val ChatLimits_MAX = com.allfiles.app.ai.ChatLimits.MAX_MESSAGE_CH
 /** How long the user has to cancel a voice message before it's sent by itself. */
 private const val VOICE_SEND_DELAY_MS = 2000L
 
-private fun apply(session: ChatSession, host: DocumentHost?, m: ChatMsg, onMessage: (Int) -> Unit) {
+private suspend fun apply(session: ChatSession, host: DocumentHost?, m: ChatMsg, onMessage: (Int) -> Unit) {
     if (m.edit == null) return
     // Merged with anything typed since; refused when both changed the same place.
     if (host != null && !host.showAiPart(m.editPart)) { onMessage(R.string.ai_chat_file_changed); return }
@@ -378,6 +388,9 @@ private fun MessageBubble(
                     )
                 }
             }
+        }
+        if (!user && m.partial) {
+            Text(stringResource(R.string.ai_chat_partial), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp))
         }
         if (!user && m.edit != null) {
             EditCard(m, canEdit, onPreview, onApply, onUndo)
@@ -439,11 +452,11 @@ private fun ChangePreviewDialog(before: AiPayload?, after: AiPayload, canApply: 
             Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
                 if (diff == null) {
                     Text(stringResource(R.string.ai_chat_preview_full), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 6.dp))
-                    SelectionContainer { Text(aiPreviewText(after), style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content)) }
+                    SelectionContainer { Text(aiPreviewText(after).take(20_000), style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content)) }
                 } else if (diff.none { it != null && it.kind != TextDiff.Kind.SAME }) {
                     Text(stringResource(R.string.ai_chat_no_changes))
                 } else {
-                    diff.forEach { line ->
+                    diff.take(1500).forEach { line ->
                         if (line == null) {
                             Text("⋯", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 2.dp))
                         } else {

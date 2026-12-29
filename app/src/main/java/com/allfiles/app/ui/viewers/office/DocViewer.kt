@@ -270,7 +270,25 @@ class DocDocViewModel(app: Application, private val file: OpenedFile) : AndroidV
             }
         })
 
-    override fun applyAi(result: com.allfiles.app.ai.AiPayload): Boolean {
+    /** The tables, which the AI can read but not change (they have their own editor). */
+    override suspend fun aiExtra(): String? {
+        if (!canEdit) return null // then they are in aiContext already
+        val tables = if (editingState) items.mapNotNull { i -> when (i) {
+            is EditItem.TableItem -> i.table.texts()
+            is EditItem.Fixed -> (i.block as? DocBlock.Table)?.rows
+            else -> null
+        } } else editBlocks.filterIsInstance<DocBlock.Table>().map { it.rows }
+        val fixed = editBlocks.filterIsInstance<DocBlock.Para>().filter { it.editIndex == null && it.text.isNotBlank() }.map { it.text }
+        return buildString {
+            tables.forEachIndexed { i, rows ->
+                append("Table ${i + 1} of the document:\n")
+                rows.forEach { append(it.joinToString(" | ")).append('\n') }
+            }
+            if (fixed.isNotEmpty()) append("Paragraphs with links, pictures or fields:\n").append(fixed.joinToString("\n"))
+        }.takeIf { it.isNotBlank() }
+    }
+
+    override suspend fun applyAi(result: com.allfiles.app.ai.AiPayload): Boolean {
         val texts = result.paragraphs ?: return false
         if (!editingState) startEditing()
         beforeAi = items.map { it to (it as? EditItem.Editable)?.para?.snapshot() }

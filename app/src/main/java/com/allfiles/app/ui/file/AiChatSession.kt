@@ -1,5 +1,8 @@
 package com.allfiles.app.ui.file
 
+import kotlinx.coroutines.withContext
+import com.allfiles.app.ai.TextDiff
+import com.allfiles.app.ai.AiExcerpt
 import com.allfiles.app.ai.ChatInfo
 import com.allfiles.app.ai.ChatHistory
 import android.content.Context
@@ -89,33 +92,42 @@ class ChatSession(private val context: Context, val recentId: Long) {
         if (i >= 0) messages[i] = change(messages[i])
     }
 
-    /**
-     * Sends [text] with the file's current content ([payload], null when it can't be read as text).
-     * [canEdit]: the open viewer can take a changed version back. [part]: which part of the file [payload] is.
-     */
-    fun send(text: String, fileName: String, payload: AiPayload?, canEdit: Boolean, part: String?) {
+    /** Sends [text] with the open file's content. [host] is the open viewer. */
+    fun send(text: String, fileName: String, host: DocumentHost?) {
         if (!loaded || streaming || switching || text.isBlank()) return
         val user = ChatMsg(nextId++, ChatMsg.ROLE_USER, text.trim().take(ChatLimits.MAX_MESSAGE_CHARS))
         messages.add(user)
         val history = wireHistory(messages.toList())
+        // Words to look for in a large file: the question, and the one before it ("and what about the second one?").
+        val question = messages.filter { it.isUser }.takeLast(2).joinToString(" ") { it.text }
         val answer = ChatMsg(nextId++, ChatMsg.ROLE_AI, "")
         messages.add(answer)
         persist()
         streaming = true
-        val file = payload?.takeIf { it.size <= AiPayload.MAX_CHARS }
-        val tooBig = payload != null && file == null
+        val canEdit = host?.supportsAi == true
+        val part = host?.aiPart
         job = scope.launch {
             try {
-                if (tooBig) throw AiException(AiErrors.TOO_LARGE)
+                val full = host?.let { h -> reading { h.aiRead() } }?.takeIf { it.size > 0 || canEdit }
+                val more = host?.let { h -> reading { h.aiExtra() } }?.takeIf { it.isNotBlank() }
+                val (excerpt, extra) = withContext(Dispatchers.Default) {
+                    val room = if (full != null && more != null && full.size > AiPayload.MAX_CHARS) minOf(more.length, ChatLimits.MIN_EXTRA_CHARS) else 0
+                    val e = full?.let { AiExcerpt.of(it, question, AiPayload.MAX_CHARS - room, canEdit) }
+                    val left = AiPayload.MAX_CHARS - (e?.payload?.size ?: 0)
+                    e to more?.takeIf { left >= 500 || it.length <= left }?.let { AiExcerpt.text(it, question, left) }
+                }
+                if (excerpt?.partial == true || (more != null && extra != more)) update(answer.id) { it.copy(partial = true) }
                 val body = ChatRequestBody(
                     language = Announcements.appLanguage(),
                     fileName = fileName.take(200),
-                    file = file,
-                    canEdit = canEdit && file != null,
+                    file = excerpt?.payload,
+                    canEdit = excerpt?.canEdit == true,
                     messages = history,
+                    extra = extra,
+                    gaps = if (excerpt?.canEdit == true && full != null) excerpt.gaps(TextDiff.linesOf(full).size).ifEmpty { null } else null,
                 )
                 withAiToken(context) { token ->
-                    ChatClient().stream(body, token) { e -> scope.launch { onEvent(answer.id, e, file, part) }.join() }
+                    ChatClient().stream(body, token) { e -> scope.launch { onEvent(answer.id, e, full, excerpt, part) }.join() }
                 }
             } catch (e: CancellationException) {
                 update(answer.id) { it.copy(error = it.error ?: ChatErrors.STOPPED) }
@@ -133,15 +145,27 @@ class ChatSession(private val context: Context, val recentId: Long) {
         }
     }
 
-    private fun onEvent(id: Long, e: ChatEvent, sent: AiPayload?, part: String?) {
+    /** What the viewer gives, or null when the file can't be read as text (the AI is told so). */
+    private suspend fun <T> reading(block: suspend () -> T?): T? = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        android.util.Log.w("AllFiles", "AI chat: couldn't read the file", e)
+        null
+    }
+
+    private suspend fun onEvent(id: Long, e: ChatEvent, full: AiPayload?, excerpt: AiExcerpt?, part: String?) {
         when (e) {
             ChatEvent.Start, ChatEvent.Done -> Unit
             is ChatEvent.Delta -> update(id) { it.copy(text = it.text + e.text) }
             is ChatEvent.Edit -> {
+                val sent = excerpt?.payload
                 val p = e.payload.copy(keepCount = sent?.keepCount ?: false)
                 val fits = sent != null && com.allfiles.app.ai.AiResponse(p.format, p.text, p.paragraphs, p.table).matches(sent)
+                val whole = if (fits && full != null) withContext(Dispatchers.Default) { excerpt?.whole(full, p) } else null
                 update(id) {
-                    if (fits) it.copy(edit = p, editState = EditState.PENDING, editFrom = sent, editPart = part)
+                    if (whole != null) it.copy(edit = whole, editState = EditState.PENDING, editFrom = full, editPart = part)
                     else it.copy(error = ChatErrors.EDIT_FAILED)
                 }
             }
@@ -198,13 +222,13 @@ class ChatSession(private val context: Context, val recentId: Long) {
     }
 
     /** Sends the last question again after a failed answer. */
-    fun retry(fileName: String, payload: AiPayload?, canEdit: Boolean, part: String?) {
+    fun retry(fileName: String, host: DocumentHost?) {
         if (streaming) return
         val lastUser = messages.indexOfLast { it.isUser }
         if (lastUser < 0) return
         val text = messages[lastUser].text
         while (messages.size > lastUser) messages.removeAt(messages.size - 1)
-        send(text, fileName, payload, canEdit, part)
+        send(text, fileName, host)
     }
 
     /** Marks [id]'s change as applied; an earlier applied change can no longer be undone. */

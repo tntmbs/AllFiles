@@ -36,6 +36,8 @@ data class ChatMsg(
     val editFrom: AiPayload? = null,
     /** The part of the file [edit] is for (the sheet's name in a spreadsheet), or null for the whole file. */
     val editPart: String? = null,
+    /** The file was too large to send whole: the AI read only the parts that fit the question. */
+    val partial: Boolean = false,
     /** Why the answer failed or is incomplete: an [AiErrors] code. */
     val error: String? = null,
     val time: Long = System.currentTimeMillis(),
@@ -82,6 +84,10 @@ data class ChatRequestBody(
     val file: AiPayload? = null,
     val canEdit: Boolean,
     val messages: List<ChatWireMessage>,
+    /** More of the file, only to answer questions with (other sheets, tables, notes...). */
+    val extra: String? = null,
+    /** Places in [file] before which part of the file was left out. */
+    val gaps: List<Int>? = null,
 )
 
 /** What the server streams back. */
@@ -115,6 +121,10 @@ object ChatLimits {
     const val MAX_STORED = 200
     /** Only the newest suggested changes keep the content they were made from (it can be large). */
     const val MAX_MERGEABLE = 5
+    /** ...and together at most this many characters of them. */
+    const val MAX_MERGEABLE_CHARS = 4_000_000
+    /** At least this much of a request is kept for [ChatRequestBody.extra] when the file itself is too large. */
+    const val MIN_EXTRA_CHARS = 12_000
 }
 
 /**
@@ -146,8 +156,18 @@ fun wireHistory(messages: List<ChatMsg>): List<ChatWireMessage> {
 /** The messages as kept on disk: the newest ones, and only the last few changes can still be merged. */
 fun storable(messages: List<ChatMsg>): List<ChatMsg> {
     val kept = messages.takeLast(ChatLimits.MAX_STORED)
-    val mergeable = kept.filter { it.editFrom != null }.takeLast(ChatLimits.MAX_MERGEABLE).mapTo(HashSet()) { it.id }
-    return kept.map { if (it.editFrom != null && it.id !in mergeable) it.copy(editFrom = null) else it }
+    var chars = 0
+    val mergeable = kept.filter { it.editFrom != null }.takeLast(ChatLimits.MAX_MERGEABLE).reversed()
+        .takeWhile { m -> chars += (m.editFrom?.size ?: 0) + (m.edit?.size ?: 0); chars <= ChatLimits.MAX_MERGEABLE_CHARS }
+        .mapTo(HashSet()) { it.id }
+    return kept.map { m ->
+        when {
+            m.editFrom == null || m.id in mergeable -> m
+            // A whole large file isn't kept for a change that can't be applied any more.
+            m.edit != null && m.edit.size > AiPayload.MAX_CHARS -> m.copy(editFrom = null, edit = null, editState = EditState.NONE)
+            else -> m.copy(editFrom = null)
+        }
+    }
 }
 
 /** A fresh Firebase ID token of a signed-in user with a confirmed e-mail, or an [AiException]. */

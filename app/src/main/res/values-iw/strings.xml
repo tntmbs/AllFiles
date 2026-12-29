@@ -323,7 +323,7 @@
     <string name="ai_error_verify">קודם אמתו את האימייל: פתחו את הקישור ששלחנו לכם ונסו שוב.</string>
     <string name="ai_error_sign_in">פג תוקף ההתחברות. התחברו מחדש ונסו שוב.</string>
     <string name="ai_error_busy">ה-AI עמוס כרגע. נסו שוב בעוד כמה דקות.</string>
-    <string name="ai_error_too_large">הקובץ גדול מדי לעריכה עם AI (עד 60,000 תווים).</string>
+    <string name="ai_error_too_large">זה יותר מדי טקסט לשליחה ל-AI בבת אחת.</string>
     <string name="ai_error_network">אין חיבור לאינטרנט. התחברו ונסו שוב.</string>
     <string name="ai_error_bad_result">התשובה של ה-AI לא התאימה לקובץ, ולכן שום דבר לא שונה. נסו שוב או נסחו אחרת.</string>
     <string name="ai_error_failed">העריכה עם AI לא הצליחה. נסו שוב.</string>
@@ -951,4 +951,5 @@
     <string name="ai_chat_delete">מחיקת השיחה</string>
     <string name="ai_chat_delete_confirm">למחוק את \"%1$s\"? אי אפשר לבטל את זה.</string>
     <string name="ai_chat_untitled">שיחה</string>
+    <string name="ai_chat_partial">הקובץ גדול, ולכן ה-AI קרא רק את החלקים שמתאימים לשאלה.</string>
 </resources>

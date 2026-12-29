@@ -300,7 +300,25 @@ class SlidesDocViewModel(app: Application, private val file: OpenedFile) : Andro
         paragraphs = slides.flatMapIndexed { s, slide -> slide.boxes.indices.map { b -> textOf(s, b) } }.filter { it.isNotBlank() },
     )
 
-    override fun applyAi(result: AiPayload): Boolean {
+    /** Which text boxes are on which slide, and what else is on it. */
+    override suspend fun aiExtra(): String {
+        var n = 0
+        return slides.mapIndexed { s, slide ->
+            val count = slide.boxes.indices.count { if (canEdit) slide.boxes[it].editable else textOf(s, it).isNotBlank() }
+            buildString {
+                append("Slide ${s + 1}")
+                if (count > 0) append(": paragraphs ${n + 1} to ${n + count} of the file content")
+                n += count
+                slide.tables.forEachIndexed { t, rows ->
+                    append("\nTable on slide ${s + 1}:")
+                    rows.forEachIndexed { r, row -> append('\n').append(row.indices.joinToString(" | ") { c -> cellText(s, t, r, c) }) }
+                }
+                if (notesOf(s).isNotBlank()) append("\nSpeaker notes of slide ${s + 1}: ").append(notesOf(s))
+            }
+        }.joinToString("\n")
+    }
+
+    override suspend fun applyAi(result: AiPayload): Boolean {
         val texts = result.paragraphs ?: return false
         val boxes = editableBoxes()
         if (texts.size != boxes.size || busy) return false

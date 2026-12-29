@@ -31,6 +31,10 @@ class SheetEditTest {
         return wb
     }
 
+    @Test fun listsFormulasForTheAi() {
+        book().use { wb -> assertEquals(mapOf("Data" to listOf("C1: =A1+B1"), "Other" to listOf("A1: =Data!C1*10")), SheetIO.formulas(wb)) }
+    }
+
     @Test fun dependentFormulasUpdateAfterAnEdit() {
         book().use { wb ->
             SheetIO.setCell(wb, wb.getSheet("Data"), 0, 0, "5")

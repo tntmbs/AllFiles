@@ -249,7 +249,7 @@ class TextDocViewModel(app: Application, private val file: OpenedFile, forcedTex
     override val supportsAi: Boolean get() = canEdit
     override fun aiPayload() = com.allfiles.app.ai.AiPayload(com.allfiles.app.ai.AiPayload.FORMAT_TEXT, text = value.text)
 
-    override fun applyAi(result: com.allfiles.app.ai.AiPayload): Boolean {
+    override suspend fun applyAi(result: com.allfiles.app.ai.AiPayload): Boolean {
         val text = result.text ?: return false
         if (!editingState) startEditing()
         beforeAi = value.text

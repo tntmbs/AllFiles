@@ -50,6 +50,35 @@ interface DbSource : Closeable {
     fun insert(table: String, values: Map<String, String>) { throw UnsupportedOperationException() }
 
     fun delete(table: String, id: Any) { throw UnsupportedOperationException() }
+
+    /**
+     * Changes the rows [old] into [new] (cells in the order of [columns]): changed cells are set, missing rows
+     * deleted, extra ones added. Throws at the first change the database refuses.
+     */
+    fun applyRows(table: String, columns: List<String>, old: List<DbRow>, new: List<List<String>>) {
+        fun key(cells: List<String>) = cells.joinToString("\u0001")
+        val from = com.allfiles.app.ai.ParagraphMatch.align(old.map { key(it.cells) }, new.map { key(it) })
+        val kept = from.filterNotNull().toSet()
+        for ((i, row) in old.withIndex()) if (i !in kept) delete(table, row.id ?: throw DbRefusedException("row can't be found"))
+        for ((n, cells) in new.withIndex()) {
+            val row = from[n]?.let { old[it] }
+            if (row == null) {
+                insert(table, columns.indices.associate { columns[it] to cells.getOrElse(it) { "" } })
+                continue
+            }
+            for (c in columns.indices) {
+                val v = cells.getOrElse(c) { "" }
+                if (v == row.cells[c]) continue
+                if (c in row.blobs) throw BadValueException(columns[c], "locked")
+                val id = row.id ?: throw DbRefusedException("row can't be found")
+                try {
+                    update(table, id, columns[c], v.ifEmpty { null })
+                } catch (e: DbRefusedException) {
+                    if (v.isEmpty()) update(table, id, columns[c], "") else throw e // the column may not be NULL
+                }
+            }
+        }
+    }
 }
 
 fun cellText(v: Any?): String = when (v) {

@@ -188,6 +188,26 @@ class ArchiveViewModel(app: Application, private val file: OpenedFile) : Android
         return "$base.zip" to "application/zip"
     }
 
+    // The AI chat can answer questions about the list of files (not about what is inside them).
+    override val supportsAiChat: Boolean get() = !loading && errorRes == null && items.isNotEmpty()
+    override suspend fun aiRead(): com.allfiles.app.ai.AiPayload {
+        val list = plan?.entries?.map { it.asItem() } ?: items
+        return withContext(Dispatchers.Default) {
+            val day = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT)
+            val files = list.filter { !it.isDirectory }
+            val text = buildString {
+                append("An archive with ${files.size} files, ${files.sumOf { it.size.coerceAtLeast(0) }} bytes unpacked. Only the list is known, not the files' content.\n")
+                append("path | bytes | changed on\n")
+                list.forEach { i ->
+                    append(i.path).append(if (i.isDirectory) "/ (folder)" else " | ${i.size}")
+                    if (i.modified > 0) append(" | ").append(day.format(java.util.Date(i.modified)))
+                    append('\n')
+                }
+            }
+            com.allfiles.app.ai.AiPayload(com.allfiles.app.ai.AiPayload.FORMAT_TEXT, text = text)
+        }
+    }
+
     override fun startEditing() {
         if (!canEdit) return
         plan = ArchivePlan.of(items)

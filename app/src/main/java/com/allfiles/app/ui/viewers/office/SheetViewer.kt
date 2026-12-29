@@ -267,20 +267,40 @@ class SheetDocViewModel(app: Application, private val file: OpenedFile) : Androi
 
     private var beforeAi: Pair<ByteArray, Boolean>? = null
 
-    /** Rows of the open sheet the AI gets to read. */
-    private val maxAiRows = 2000
-
     /** The AI may only change a sheet it sees all of: rows missing from its answer count as deleted. */
     override val supportsAi: Boolean
-        get() = canEdit && sheets.getOrNull(selected)?.let { !it.truncated && it.rows.size <= maxAiRows } == true
+        get() = canEdit && sheets.getOrNull(selected)?.truncated == false
     override val supportsAiChat: Boolean get() = !loading && errorRes == null && sheets.isNotEmpty()
     override fun aiContext(): com.allfiles.app.ai.AiPayload? {
         val sheet = sheets.getOrNull(selected) ?: return null
-        return com.allfiles.app.ai.AiPayload(com.allfiles.app.ai.AiPayload.FORMAT_TABLE, table = sheet.rows.take(maxAiRows))
+        return com.allfiles.app.ai.AiPayload(com.allfiles.app.ai.AiPayload.FORMAT_TABLE, table = sheet.rows)
+    }
+
+    /** The other sheets, and the formulas of all of them. */
+    override suspend fun aiExtra(): String? {
+        val all = sheets
+        val open = selected
+        // The workbook may only be read here, on the main thread, where it is changed too.
+        val formulas = workbook?.let { SheetIO.formulas(it) }.orEmpty()
+        return withContext(Dispatchers.Default) {
+            buildString {
+                all.getOrNull(open)?.let { append("The open sheet is \"${it.name}\". ") }
+                if (all.size > 1) append("All sheets: ").append(all.joinToString { it.name }).append('\n')
+                formulas.forEach { (name, list) ->
+                    append("Formulas in \"$name\":\n")
+                    list.forEach { append(it).append('\n') }
+                }
+                all.forEachIndexed { i, s ->
+                    if (i == open || s.rows.isEmpty()) return@forEachIndexed
+                    append("Sheet \"${s.name}\":\n")
+                    s.rows.forEachIndexed { r, row -> if (row.any { it.isNotEmpty() }) append("${r + 1}: ").append(row.joinToString(" | ")).append('\n') }
+                }
+            }
+        }
     }
 
     override val aiPart: String? get() = sheets.getOrNull(selected)?.name
-    override fun showAiPart(part: String?): Boolean {
+    override suspend fun showAiPart(part: String?): Boolean {
         val i = sheets.indexOfFirst { it.name == part }
         if (i < 0) return false
         selected = i
@@ -294,7 +314,7 @@ class SheetDocViewModel(app: Application, private val file: OpenedFile) : Androi
     }
 
     /** Changes only the cells whose shown value changed, so untouched formulas stay formulas. */
-    override fun applyAi(result: com.allfiles.app.ai.AiPayload): Boolean {
+    override suspend fun applyAi(result: com.allfiles.app.ai.AiPayload): Boolean {
         val table = result.table ?: return false
         val wb = workbook ?: return false
         val old = sheets.getOrNull(selected) ?: return false
