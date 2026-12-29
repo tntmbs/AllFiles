@@ -1,5 +1,12 @@
 package com.allfiles.app.ui.viewers.media
 
+import androidx.compose.material3.FilterChip
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.rememberLauncherForActivityResult
 import android.app.Application
 import android.net.Uri
 import androidx.annotation.OptIn
@@ -182,8 +189,8 @@ internal fun MidiPanel(vm: MidiViewModel, onPreview: () -> Unit) {
 // ======================================================================== trim
 
 /**
- * Cuts a part out of a video or a song and saves it as a new file (MP4 video, or M4A sound) with Media3
- * Transformer. The original file is never changed.
+ * Edits a video or a song: cuts a part out, changes its speed, turns it, takes the sound out and adds other files after
+ * it. Saves a new file (MP4 video, or M4A sound) with Media3 Transformer. The original file is never changed.
  */
 @OptIn(UnstableApi::class)
 class TrimViewModel(app: Application, private val file: OpenedFile) : AndroidViewModel(app) {
@@ -193,6 +200,48 @@ class TrimViewModel(app: Application, private val file: OpenedFile) : AndroidVie
     var durationMs by mutableStateOf(0L)
         private set
     var audioOnly by mutableStateOf(false)
+    var speed by mutableStateOf(1f)
+    /** Quarter turns to the right. */
+    var turns by mutableStateOf(0)
+    var mute by mutableStateOf(false)
+    /** Files that play after this one, in order. */
+    var added by mutableStateOf<List<Added>>(emptyList())
+        private set
+
+    class Added(val uri: Uri, val name: String)
+
+    fun add(uris: List<Uri>) {
+        viewModelScope.launch {
+            added = added + withContext(Dispatchers.IO) {
+                uris.map { Added(it, runCatching { getApplication<Application>().appContainer.fileAccess.facts(it).name }.getOrDefault("?")) }
+            }
+        }
+    }
+
+    fun remove(a: Added) { added = added - a }
+
+    /** How long the chosen part is at the new speed. */
+    val partMs: Long get() = ((endMs - startMs) / speed).toLong()
+
+    private class Facts(val width: Int, val height: Int, val video: Boolean, val audio: Boolean)
+
+    private fun factsOf(uri: Uri): Facts {
+        val r = android.media.MediaMetadataRetriever()
+        return try {
+            r.setDataSource(getApplication(), uri)
+            fun n(key: Int) = r.extractMetadata(key)?.toIntOrNull() ?: 0
+            val w = n(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
+            val h = n(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+            val side = n(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION) % 180 != 0
+            Facts(
+                if (side) h else w, if (side) w else h,
+                r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO) == "yes",
+                r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes",
+            )
+        } finally {
+            r.release()
+        }
+    }
 
     /** 0..1 while exporting, else null. */
     var progress by mutableStateOf<Float?>(null)
@@ -212,23 +261,61 @@ class TrimViewModel(app: Application, private val file: OpenedFile) : AndroidVie
 
     fun copyName(): Pair<String, String> {
         val base = file.facts.name.substringBeforeLast('.').ifEmpty { "media" }
-        return if (makesAudioFile) "$base-trimmed.m4a" to "audio/mp4" else "$base-trimmed.mp4" to "video/mp4"
+        return if (makesAudioFile) "$base-edited.m4a" to "audio/mp4" else "$base-edited.mp4" to "video/mp4"
     }
 
     /** Exports the chosen part into [target]; [onDone] gets the message to show. */
     fun export(target: Uri, onDone: (Int) -> Unit) {
         if (progress != null) return
+        progress = 0f
+        viewModelScope.launch {
+            val composition = runCatching { withContext(Dispatchers.IO) { compose() } }
+                .onFailure { android.util.Log.w("AllFiles", "media edit", it) }.getOrNull()
+            if (progress == null) return@launch // cancelled
+            if (composition == null) { finish(); onDone(R.string.trim_failed) } else run(composition, target, onDone)
+        }
+    }
+
+    private fun compose(): Composition {
+        val main = factsOf(file.readUri)
+        val others = added.map { it.uri to factsOf(it.uri) }
+        val video = !makesAudioFile
+        val sound = !(video && mute) && (main.audio || others.any { it.second.audio })
+        if (others.any { (_, f) -> if (video) !f.video else !f.audio } || !video && !main.audio) throw IllegalArgumentException("nothing to join")
+        val effects = ArrayList<androidx.media3.common.Effect>()
+        val turned = turns % 4
+        if (turned != 0) effects.add(androidx.media3.effect.ScaleAndRotateTransformation.Builder().setRotationDegrees(360f - 90f * turned).build())
+        // Joined videos all get the size of the first one, with black edges where the shape is different.
+        val size = if (video && others.isNotEmpty() && main.width > 0) {
+            val (w, h) = if (turned % 2 == 1) main.height to main.width else main.width to main.height
+            androidx.media3.effect.Presentation.createForWidthAndHeight(w / 2 * 2, h / 2 * 2, androidx.media3.effect.Presentation.LAYOUT_SCALE_TO_FIT)
+        } else null
+        fun item(m: MediaItem, speed: Float, own: List<androidx.media3.common.Effect>): EditedMediaItem {
+            val b = EditedMediaItem.Builder(m).setRemoveVideo(!video).setRemoveAudio(!sound)
+            if (speed != 1f) b.setSpeed(object : androidx.media3.common.audio.SpeedProvider {
+                override fun getSpeed(timeUs: Long) = speed
+                override fun getNextSpeedChangeTimeUs(timeUs: Long) = androidx.media3.common.C.TIME_UNSET
+            })
+            val all = own + listOfNotNull(size)
+            if (video && all.isNotEmpty()) b.setEffects(androidx.media3.transformer.Effects(emptyList(), all))
+            return b.build()
+        }
+        val clip = MediaItem.Builder().setUri(file.readUri).setClippingConfiguration(
+            MediaItem.ClippingConfiguration.Builder().setStartPositionMs(startMs).setEndPositionMs(endMs).build(),
+        ).build()
+        val items = listOf(item(clip, speed, effects)) + others.map { item(MediaItem.fromUri(it.first), 1f, emptyList()) }
+        val sequence = when {
+            video && sound -> androidx.media3.transformer.EditedMediaItemSequence.withAudioAndVideoFrom(items)
+            video -> androidx.media3.transformer.EditedMediaItemSequence.withVideoFrom(items)
+            else -> androidx.media3.transformer.EditedMediaItemSequence.withAudioFrom(items)
+        }
+        return Composition.Builder(sequence).build()
+    }
+
+    private fun run(composition: Composition, target: Uri, onDone: (Int) -> Unit) {
         val ctx = getApplication<Application>()
         val out = File(ctx.cacheDir, "trim-${System.nanoTime()}.${if (makesAudioFile) "m4a" else "mp4"}")
         temp = out
-        val item = MediaItem.Builder()
-            .setUri(file.readUri)
-            .setClippingConfiguration(
-                MediaItem.ClippingConfiguration.Builder().setStartPositionMs(startMs).setEndPositionMs(endMs).build(),
-            )
-            .build()
-        val edited = EditedMediaItem.Builder(item).setRemoveVideo(makesAudioFile && isVideo).build()
-        progress = 0f
         val t = try {
             Transformer.Builder(ctx)
                 .setAudioMimeType(MimeTypes.AUDIO_AAC)
@@ -256,7 +343,7 @@ class TrimViewModel(app: Application, private val file: OpenedFile) : AndroidVie
         }
         transformer = t
         try {
-            t.start(edited, out.path)
+            t.start(composition, out.path)
         } catch (e: Throwable) {
             finish(); onDone(R.string.trim_failed); return
         }
@@ -296,11 +383,13 @@ fun timeLabel(ms: Long): String {
 
 @Composable
 internal fun TrimPanel(vm: TrimViewModel, position: () -> Long, onSave: () -> Unit) {
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { if (it.isNotEmpty()) vm.add(it) }
+    val free = vm.progress == null
     val d = vm.durationMs.toFloat().coerceAtLeast(1f)
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+    Column(Modifier.fillMaxWidth().heightIn(max = 380.dp).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
         Text(stringResource(R.string.trim_title), style = MaterialTheme.typography.titleSmall)
         Text(
-            stringResource(R.string.trim_range, timeLabel(vm.startMs), timeLabel(vm.endMs), timeLabel(vm.endMs - vm.startMs)),
+            stringResource(R.string.trim_range, timeLabel(vm.startMs), timeLabel(vm.endMs), timeLabel(vm.partMs)),
             style = MaterialTheme.typography.bodySmall,
         )
         RangeSlider(
@@ -320,6 +409,24 @@ internal fun TrimPanel(vm: TrimViewModel, position: () -> Long, onSave: () -> Un
                 Text(stringResource(R.string.trim_end_here))
             }
         }
+        Text(stringResource(R.string.media_edit_speed), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 6.dp))
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f).forEach { s -> FilterChip(selected = vm.speed == s, enabled = free, onClick = { vm.speed = s }, label = { Text(speedLabel(s)) }) }
+        }
+        if (!vm.makesAudioFile) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { vm.turns = (vm.turns + 1) % 4 }, enabled = free) { Text(stringResource(R.string.media_edit_turn, vm.turns * 90)) }
+                Checkbox(checked = vm.mute, onCheckedChange = { vm.mute = it }, enabled = free)
+                Text(stringResource(R.string.media_edit_mute))
+            }
+        }
+        vm.added.forEach { a ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("+ " + a.name, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                TextButton(onClick = { vm.remove(a) }, enabled = free) { Text(stringResource(R.string.action_remove)) }
+            }
+        }
+        OutlinedButton(onClick = { pick.launch(if (vm.isVideo && !vm.audioOnly) arrayOf("video/*") else arrayOf("audio/*", "video/*")) }, enabled = free) { Text(stringResource(R.string.media_edit_join)) }
         if (vm.isVideo) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable(enabled = vm.progress == null) { vm.audioOnly = !vm.audioOnly }) {
                 Checkbox(checked = vm.audioOnly, onCheckedChange = { vm.audioOnly = it }, enabled = vm.progress == null)

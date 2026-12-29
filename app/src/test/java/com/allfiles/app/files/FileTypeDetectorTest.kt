@@ -109,6 +109,8 @@ class FileTypeDetectorTest {
         assertFalse(detect("a.pdf").canAiEdit)
         assertTrue(detect("a.pdf").canEdit)
         assertFalse(detect("a.mp3").canPrint)
+        assertTrue(detect("a.mp3").canEdit)
+        assertFalse(detect("a.ogg").canEdit)
         assertFalse(detect("a.zip").canPrint)
     }
 

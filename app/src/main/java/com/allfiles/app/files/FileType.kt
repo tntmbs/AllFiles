@@ -84,6 +84,7 @@ data class FileType(
     val canEdit: Boolean
         get() = when (kind) {
             Kind.IMAGE -> extension in EDITABLE_IMAGE_EXTENSIONS
+            Kind.AUDIO -> extension in com.allfiles.app.files.media.SongTags.EXTENSIONS
             else -> kind.editable
         }
 
