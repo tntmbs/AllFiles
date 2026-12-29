@@ -121,7 +121,8 @@ class FileViewModel(app: Application, private val recentId: Long, private val mo
                 Group.TABLE -> Viewer.TABLE
                 Group.PDF -> Viewer.PDF
                 Group.OFFICE -> officeViewer(type.kind)
-                Group.IMAGE -> Viewer.IMAGE
+                // An SVG picture is text: it is shown as a picture and edited as text.
+                Group.IMAGE -> if (type.isSvg) Viewer.TEXT else Viewer.IMAGE
                 Group.MEDIA -> Viewer.MEDIA
                 Group.ARCHIVE -> Viewer.ARCHIVE
                 Group.DATABASE -> Viewer.DATABASE

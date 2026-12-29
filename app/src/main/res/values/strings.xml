@@ -1071,4 +1071,6 @@
     <string name="layer_remove">Remove</string>
     <string name="layer_front">To the front</string>
     <string name="layer_done">Done</string>
+    <string name="text_hide_preview">Hide preview</string>
+    <string name="svg_broken">The text isn’t a complete SVG right now, so the picture shows the last version that was.</string>
 </resources>

@@ -1076,4 +1076,6 @@
     <string name="layer_remove">הסרה</string>
     <string name="layer_front">לחזית</string>
     <string name="layer_done">סיום</string>
+    <string name="text_hide_preview">הסתרת התצוגה המקדימה</string>
+    <string name="svg_broken">הטקסט אינו SVG שלם כרגע, ולכן מוצגת הגרסה האחרונה שהייתה תקינה.</string>
 </resources>

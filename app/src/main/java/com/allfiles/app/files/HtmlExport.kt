@@ -10,6 +10,17 @@ import org.commonmark.renderer.html.HtmlRenderer
  */
 object HtmlExport {
 
+    /** Without <?xml ... encoding="..."?>: the text is passed on as UTF-8, whatever the file's own encoding is. */
+    fun withoutDeclaration(xml: String): String = xml.trimStart('\uFEFF', ' ', '\n', '\r', '\t').replaceFirst(Regex("^<\\?xml[^>]*\\?>"), "")
+
+    /** A page that shows an SVG picture. As a picture its scripts never run and it can't load anything. */
+    fun fromSvg(svg: String): String {
+        val data = java.util.Base64.getEncoder().encodeToString(withoutDeclaration(svg).toByteArray(Charsets.UTF_8))
+        return "<!DOCTYPE html><html><head><meta name=\"viewport\" content=\"width=device-width\"><style>html,body{margin:0;height:100%;background:#fff}" +
+            "img{width:100%;height:100%;object-fit:contain}</style></head><body><img alt=\"\" src=\"data:image/svg+xml;base64,$data\"></body></html>"
+    }
+
+
     fun escape(s: String): String {
         val sb = StringBuilder(s.length + 16)
         for (c in s) {

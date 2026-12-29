@@ -48,7 +48,7 @@ class TextDocViewModel(app: Application, private val file: OpenedFile, forcedTex
         private set
 
     /** Markdown / HTML: show the rendered preview instead of the source. */
-    var preview by mutableStateOf(file.type.kind == Kind.MARKDOWN)
+    var preview by mutableStateOf(file.type.kind == Kind.MARKDOWN || file.type.isSvg && !forcedText)
 
     // ------------------------------------------------------------- editing state
     private var decoded: DecodedText? = null
@@ -84,15 +84,16 @@ class TextDocViewModel(app: Application, private val file: OpenedFile, forcedTex
 
     val kind: Kind = file.type.kind
     val name: String = file.facts.name
-    private val lang: CodeLang = if (kind == Kind.CODE || kind == Kind.DATA || kind == Kind.HTML) file.type.lang else CodeLang.NONE
-    val monospace: Boolean = kind == Kind.CODE || kind == Kind.DATA || kind == Kind.HTML || forcedText && kind.group != Group.TEXT
+    val isSvg: Boolean = file.type.isSvg
+    private val lang: CodeLang = if (isSvg) CodeLang.XML else if (kind == Kind.CODE || kind == Kind.DATA || kind == Kind.HTML) file.type.lang else CodeLang.NONE
+    val monospace: Boolean = kind == Kind.CODE || kind == Kind.DATA || kind == Kind.HTML || isSvg || forcedText && kind.group != Group.TEXT
 
     /** Highlighting the whole text on every key press is only affordable for smaller files. */
     val highlightWhileEditing: Boolean get() = lang != CodeLang.NONE && value.text.length <= EDIT_HIGHLIGHT_LIMIT
     val editLang: CodeLang get() = lang
 
     init {
-        if (forcedText && kind.group != Group.TEXT) readOnlyReason = ReadOnlyReason.NOT_TEXT
+        if (forcedText && kind.group != Group.TEXT && !isSvg) readOnlyReason = ReadOnlyReason.NOT_TEXT
         viewModelScope.launch {
             try {
                 val (d, large) = withContext(Dispatchers.IO) {
@@ -135,6 +136,7 @@ class TextDocViewModel(app: Application, private val file: OpenedFile, forcedTex
     override fun printHtml(): String? {
         if (!canPrintHtml) return null
         val text = value.text
+        if (isSvg) return HtmlExport.fromSvg(text)
         return when (kind) {
             Kind.MARKDOWN -> HtmlExport.fromMarkdown(name, text)
             Kind.HTML -> text
@@ -148,7 +150,7 @@ class TextDocViewModel(app: Application, private val file: OpenedFile, forcedTex
 
     override fun startEditing() {
         if (!canEdit) return
-        preview = false
+        preview = isSvg // an SVG shows the picture above the text while it is edited
         saveFormat = saveFormat ?: decoded?.copy(text = "")
         editingState = true
         refreshMatches()
@@ -205,7 +207,7 @@ class TextDocViewModel(app: Application, private val file: OpenedFile, forcedTex
 
     val isJson: Boolean get() = lang == CodeLang.JSON || file.type.extension == "json"
     val isMarkdown: Boolean get() = kind == Kind.MARKDOWN
-    val hasPreviewMode: Boolean get() = kind == Kind.MARKDOWN || kind == Kind.HTML || file.type.extension == "svg"
+    val hasPreviewMode: Boolean get() = kind == Kind.MARKDOWN || kind == Kind.HTML || isSvg
 
     /** Applies a Markdown toolbar action as one undo step. */
     fun applyEdit(e: com.allfiles.app.files.MarkdownEdit.Edit) {

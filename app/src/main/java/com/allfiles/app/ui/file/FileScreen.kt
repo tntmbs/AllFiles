@@ -430,7 +430,7 @@ private fun canPrint(file: OpenedFile, host: DocumentHost?): Boolean {
     if (!file.type.canPrint) return false
     return when (file.type.kind) {
         Kind.PDF -> true
-        Kind.IMAGE -> file.type.extension != "svg"
+        Kind.IMAGE -> !file.type.isSvg || host?.canPrintHtml == true
         else -> host?.canPrintHtml == true
     }
 }
@@ -439,7 +439,7 @@ private fun print(context: android.content.Context, file: OpenedFile, host: Docu
     try {
         when (file.type.kind) {
             Kind.PDF -> FileActions.printPdf(context, file.readUri, file.facts.name)
-            Kind.IMAGE -> if (!FileActions.printImage(context, file.readUri, file.facts.name)) onError(R.string.error_print_failed)
+            Kind.IMAGE -> if (file.type.isSvg) FileActions.printHtml(context, host?.printHtml() ?: return onError(R.string.error_print_failed), file.facts.name) else if (!FileActions.printImage(context, file.readUri, file.facts.name)) onError(R.string.error_print_failed)
             else -> {
                 val html = host?.printHtml()
                 if (html == null) onError(R.string.error_print_failed) else FileActions.printHtml(context, html, file.facts.name)
