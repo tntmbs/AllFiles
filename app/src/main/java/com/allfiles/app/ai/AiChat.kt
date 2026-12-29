@@ -32,8 +32,8 @@ data class ChatMsg(
     /** A change to the file the AI suggested (the whole new content). */
     val edit: AiPayload? = null,
     val editState: String = EditState.NONE,
-    /** [AiPayload.fingerprint] of the content [edit] was made for (null in chats from older versions). */
-    val editBase: String? = null,
+    /** The content [edit] was made from, to merge it with what the user typed since (null when too old). */
+    val editFrom: AiPayload? = null,
     /** The part of the file [edit] is for (the sheet's name in a spreadsheet), or null for the whole file. */
     val editPart: String? = null,
     /** Why the answer failed or is incomplete: an [AiErrors] code. */
@@ -105,6 +105,8 @@ object ChatLimits {
     const val MAX_MESSAGE_CHARS = 4_000
     /** Messages kept on disk per file. */
     const val MAX_STORED = 200
+    /** Only the newest suggested changes keep the content they were made from (it can be large). */
+    const val MAX_MERGEABLE = 5
 }
 
 /**
@@ -131,6 +133,13 @@ fun wireHistory(messages: List<ChatMsg>): List<ChatWireMessage> {
     out = out.dropWhile { it.role != ChatMsg.ROLE_USER }
     // A single huge message: keep its end (the newest part of what the user wrote).
     return out.map { if (it.content.length > 20_000) it.copy(content = it.content.takeLast(20_000)) else it }
+}
+
+/** The messages as kept on disk: the newest ones, and only the last few changes can still be merged. */
+fun storable(messages: List<ChatMsg>): List<ChatMsg> {
+    val kept = messages.takeLast(ChatLimits.MAX_STORED)
+    val mergeable = kept.filter { it.editFrom != null }.takeLast(ChatLimits.MAX_MERGEABLE).mapTo(HashSet()) { it.id }
+    return kept.map { if (it.editFrom != null && it.id !in mergeable) it.copy(editFrom = null) else it }
 }
 
 /** A fresh Firebase ID token of a signed-in user with a confirmed e-mail, or an [AiException]. */
@@ -288,7 +297,7 @@ object ChatStore {
                 if (messages.isEmpty()) { f.delete(); return@runCatching }
                 val tmp = File.createTempFile("$recentId-", ".tmp", f.parentFile)
                 try {
-                    tmp.writeText(aiJson.encodeToString(ChatHistory.serializer(), ChatHistory(messages.takeLast(ChatLimits.MAX_STORED))))
+                    tmp.writeText(aiJson.encodeToString(ChatHistory.serializer(), ChatHistory(storable(messages))))
                     // rename replaces the old file in one step; the old file is never deleted first.
                     if (!tmp.renameTo(f)) throw IOException("rename failed")
                 } finally {

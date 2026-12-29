@@ -122,7 +122,7 @@ class ChatSession(private val context: Context, val recentId: Long) {
                 val p = e.payload.copy(keepCount = sent?.keepCount ?: false)
                 val fits = sent != null && com.allfiles.app.ai.AiResponse(p.format, p.text, p.paragraphs, p.table).matches(sent)
                 update(id) {
-                    if (fits) it.copy(edit = p, editState = EditState.PENDING, editBase = sent?.fingerprint(), editPart = part)
+                    if (fits) it.copy(edit = p, editState = EditState.PENDING, editFrom = sent, editPart = part)
                     else it.copy(error = ChatErrors.EDIT_FAILED)
                 }
             }

@@ -301,19 +301,11 @@ class SheetDocViewModel(app: Application, private val file: OpenedFile) : Androi
         return try {
             if (!editingState) startEditing()
             beforeAi = SheetIO.write(wb) to dirtyState
-            val sheet = wb.getSheetAt(selected)
-            val rows = maxOf(table.size, old.rows.size)
-            for (r in 0 until rows) {
-                val newRow = table.getOrNull(r) ?: emptyList()
-                val oldRow = old.rows.getOrNull(r) ?: emptyList()
-                for (c in 0 until maxOf(newRow.size, oldRow.size)) {
-                    val nv = newRow.getOrNull(c) ?: ""
-                    if (nv != (oldRow.getOrNull(c) ?: "")) runCatching { SheetIO.setCell(wb, sheet, r, c, nv) }
-                }
-            }
+            SheetIO.applyTable(wb, wb.getSheetAt(selected), old.rows, table)
             refresh()
             true
         } catch (e: Exception) {
+            undoAi() // half of it may be in the sheet already
             false
         }
     }

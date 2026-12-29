@@ -9,7 +9,18 @@ package com.allfiles.app.ai
  */
 object ParagraphMatch {
     /** For every paragraph of [new]: its index in [old], or null when it is an added paragraph. */
-    fun align(old: List<String>, new: List<String>): List<Int?> {
+    fun align(old: List<String>, new: List<String>): List<Int?> = match(old, new) { out, o1, o2, n1, n2 ->
+        val a = (o1 until o2).map { pairs(old[it]) }
+        val b = (n1 until n2).map { pairs(new[it]) }
+        between(o1, o2, n1, n2, MAX_SIMILAR, out, { i, j -> similarity(a[i - o1], b[j - n1]).let { if (it >= SIMILAR) it else 0f } }) { p1, p2, q1, q2 ->
+            for (k in 0 until minOf(p2 - p1, q2 - q1)) out[q1 + k] = p1 + k
+        }
+    }
+
+    /** Like [align], but only paragraphs that are exactly the same are matched. */
+    fun unchanged(old: List<String>, new: List<String>): List<Int?> = match(old, new) { _, _, _, _, _ -> }
+
+    private fun match(old: List<String>, new: List<String>, gap: (Array<Int?>, Int, Int, Int, Int) -> Unit): List<Int?> {
         val out = arrayOfNulls<Int>(new.size)
         var start = 0
         while (start < old.size && start < new.size && old[start] == new[start]) { out[start] = start; start++ }
@@ -17,13 +28,7 @@ object ParagraphMatch {
         var endNew = new.size
         while (endOld > start && endNew > start && old[endOld - 1] == new[endNew - 1]) { endOld--; endNew--; out[endNew] = endOld }
 
-        between(start, endOld, start, endNew, MAX_EXACT, out, { i, j -> if (old[i] == new[j]) 1f else 0f }) { o1, o2, n1, n2 ->
-            val a = (o1 until o2).map { pairs(old[it]) }
-            val b = (n1 until n2).map { pairs(new[it]) }
-            between(o1, o2, n1, n2, MAX_SIMILAR, out, { i, j -> similarity(a[i - o1], b[j - n1]).let { if (it >= SIMILAR) it else 0f } }) { p1, p2, q1, q2 ->
-                for (k in 0 until minOf(p2 - p1, q2 - q1)) out[q1 + k] = p1 + k
-            }
-        }
+        between(start, endOld, start, endNew, MAX_EXACT, out, { i, j -> if (old[i] == new[j]) 1f else 0f }) { o1, o2, n1, n2 -> gap(out, o1, o2, n1, n2) }
         return out.toList()
     }
 

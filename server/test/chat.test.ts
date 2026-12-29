@@ -81,6 +81,42 @@ describe("edit parsing", () => {
   });
 });
 
+describe("edits as numbered changes", () => {
+  const edit = (file: ChatRequest["file"], changes: unknown) => parseEdit(JSON.stringify({ changes }), req({ file }));
+  const text = { format: "text" as const, text: "a\nb\nc\nd" };
+
+  it("replaces, adds and deletes using the original numbers", () => {
+    expect(edit(text, [{ from: 1, to: 2, with: ["A"] }, { after: 3, with: ["x", "y"] }, { from: 4, with: [] }])).toEqual({ format: "text", text: "A\nc\nx\ny" });
+    expect(edit(text, [{ after: 0, with: ["start"] }, { after: 4, with: ["end"] }])).toEqual({ format: "text", text: "start\na\nb\nc\nd\nend" });
+    expect(edit(text, [])).toEqual({ format: "text", text: "a\nb\nc\nd" });
+  });
+
+  it("refuses changes that don't fit the file", () => {
+    for (const bad of [
+      [{ from: 0, to: 1, with: ["x"] }], [{ from: 4, to: 5, with: ["x"] }], [{ from: 3, to: 1, with: [] }], [{ from: 2, to: 1, with: [] }],
+      [{ after: 5, with: ["x"] }], [{ from: 1, to: 3, with: ["x"] }, { from: 2, with: ["y"] }], [{ from: 1, with: [["x"]] }], "no",
+    ]) expect(edit(text, bad)).toBeNull();
+  });
+
+  it("changes rows and keeps the number of text boxes on slides", () => {
+    const table = { format: "table" as const, table: [["n", "v"], ["a", "1"]] };
+    expect(edit(table, [{ from: 2, with: [["a", 2]] }])).toEqual({ format: "table", table: [["n", "v"], ["a", "2"]] });
+    const slides = { format: "paragraphs" as const, paragraphs: ["t", ""], keepCount: true };
+    expect(edit(slides, [{ from: 2, with: ["body"] }])).toEqual({ format: "paragraphs", paragraphs: ["t", "body"] });
+    expect(edit(slides, [{ after: 2, with: ["more"] }])).toBeNull();
+  });
+
+  it("reads JSON whose text holds code fences", () => {
+    const code = "```js\nlet a = {};\n```";
+    expect(edit(text, [{ from: 1, with: [code] }])).toEqual({ format: "text", text: code + "\nb\nc\nd" });
+  });
+
+  it("shows the numbers to the model only when it may edit", () => {
+    expect(buildChatPrompt(req({ file: text }))).toContain("\n2| b\n");
+    expect(buildChatPrompt(req({ file: text, canEdit: false }))).not.toContain("2| b");
+  });
+});
+
 describe("streaming", () => {
   it("streams text then sends the checked edit", async () => {
     const ev = await run(req(), [fake("a", ["I fixed ", "it.\n", EDIT_MARKER, '\n{"text":"שלום!"}'])]);

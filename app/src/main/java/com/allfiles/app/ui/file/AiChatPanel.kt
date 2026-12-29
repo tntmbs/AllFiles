@@ -74,6 +74,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.allfiles.app.R
 import com.allfiles.app.appContainer
+import com.allfiles.app.ai.AiMerge
 import com.allfiles.app.ai.AiPayload
 import com.allfiles.app.ai.ChatErrors
 import com.allfiles.app.ai.ChatMsg
@@ -308,10 +309,13 @@ fun AiChatPanel(
     preview?.let { m ->
         val edit = m.edit
         if (edit == null) { preview = null } else {
+            val open = m.editState == EditState.PENDING || m.editState == EditState.UNDONE
+            // Still to be applied: what Apply would do to the file as it is now. Otherwise: what the AI changed.
+            val now = remember(m) { if (open) merged(host, m) else null }
             ChangePreviewDialog(
-                before = content(),
-                after = edit,
-                canApply = canEdit && (m.editState == EditState.PENDING || m.editState == EditState.UNDONE),
+                before = remember(m) { if (now != null) content() else m.editFrom ?: content() },
+                after = now ?: edit,
+                canApply = canEdit && open,
                 onApply = { preview = null; apply(session, host, m, onMessage) },
                 onDismiss = { preview = null },
             )
@@ -325,18 +329,20 @@ private const val ChatLimits_MAX = com.allfiles.app.ai.ChatLimits.MAX_MESSAGE_CH
 private const val VOICE_SEND_DELAY_MS = 2000L
 
 private fun apply(session: ChatSession, host: DocumentHost?, m: ChatMsg, onMessage: (Int) -> Unit) {
-    val edit = m.edit ?: return
-    // Only onto the exact content the AI saw: it sends back all of it, so anything typed since would be lost.
+    if (m.edit == null) return
+    // Merged with anything typed since; refused when both changed the same place.
     if (host != null && !host.showAiPart(m.editPart)) { onMessage(R.string.ai_chat_file_changed); return }
     if (host == null || !host.supportsAi) { onMessage(R.string.ai_chat_cant_edit); return }
-    if (m.editBase == null || runCatching { host.aiContext()?.fingerprint() }.getOrNull() != m.editBase) {
-        onMessage(R.string.ai_chat_file_changed)
-        return
-    }
-    if (!runCatching { host.applyAi(edit) }.getOrDefault(false)) { onMessage(R.string.ai_error_bad_result); return }
+    val merged = merged(host, m) ?: run { onMessage(R.string.ai_chat_file_changed); return }
+    if (!runCatching { host.applyAi(merged) }.getOrDefault(false)) { onMessage(R.string.ai_error_bad_result); return }
     session.markApplied(m.id)
     onMessage(R.string.ai_chat_applied)
 }
+
+/** [m]'s change put into the file as it is now, or null when the two don't fit together. */
+private fun merged(host: DocumentHost?, m: ChatMsg): AiPayload? = runCatching {
+    AiMerge.merge(m.editFrom ?: return null, m.edit ?: return null, host?.aiContext() ?: return null)
+}.getOrNull()
 
 private fun undo(session: ChatSession, host: DocumentHost?, m: ChatMsg, onMessage: (Int) -> Unit) {
     if (host == null) return

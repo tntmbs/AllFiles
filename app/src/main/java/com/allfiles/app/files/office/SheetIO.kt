@@ -97,6 +97,25 @@ object SheetIO {
         }
     }
 
+    /**
+     * Changes [sheet] from showing [old] to showing [new]. Added and removed rows really move the rows below them,
+     * and only cells whose shown value differs are written, so untouched formulas stay formulas.
+     */
+    fun applyTable(wb: Workbook, sheet: Sheet, old: List<List<String>>, new: List<List<String>>) {
+        fun key(row: List<String>) = row.dropLastWhile { it.isEmpty() }.joinToString("\u0001")
+        val from = com.allfiles.app.ai.ParagraphMatch.align(old.map(::key), new.map(::key))
+        val kept = from.filterNotNull().toSet()
+        for (r in old.indices.reversed()) if (r !in kept) deleteRow(sheet, r)
+        for ((r, row) in new.withIndex()) {
+            val was = from[r]?.let { old[it] }
+            if (was == null) insertRow(sheet, r)
+            for (c in 0 until maxOf(row.size, was?.size ?: 0)) {
+                val v = row.getOrElse(c) { "" }
+                if (v != (was?.getOrNull(c) ?: "")) runCatching { setCell(wb, sheet, r, c, v) }
+            }
+        }
+    }
+
     fun insertRow(sheet: Sheet, at: Int) {
         val last = sheet.lastRowNum
         if (sheet.physicalNumberOfRows > 0 && at <= last) sheet.shiftRows(at, last, 1, true, false)
