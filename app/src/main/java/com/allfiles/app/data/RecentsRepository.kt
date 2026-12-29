@@ -272,7 +272,7 @@ class RecentsRepository(
         dao.delete(recent.id)
         organize?.clearRecentTags(recent.id)
         recent.copyPath?.let { deleteCopy(it) }
-        java.io.File(java.io.File(context.filesDir, "chat"), "${recent.id}.json").delete() // its AI chat
+        com.allfiles.app.ai.ChatStore.of(context).drop(recent.id) // its AI chats
         com.allfiles.app.ui.file.ChatSessions.drop(recent.id)
         SessionGrants.writableOriginals.remove(recent.id)
         SessionGrants.readableOriginals.remove(recent.id)

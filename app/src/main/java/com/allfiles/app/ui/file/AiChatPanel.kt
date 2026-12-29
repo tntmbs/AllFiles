@@ -1,5 +1,6 @@
 package com.allfiles.app.ui.file
 
+import androidx.compose.material.icons.filled.History
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.speech.RecognizerIntent
@@ -106,7 +107,7 @@ fun AiChatPanel(
 ) {
     val context = LocalContext.current
     var input by rememberSaveable { mutableStateOf("") }
-    var confirmNew by remember { mutableStateOf(false) }
+    var showEarlier by remember { mutableStateOf(false) }
     var preview by remember { mutableStateOf<ChatMsg?>(null) }
     var voiceLang by rememberSaveable { mutableStateOf(Announcements.appLanguage()) }
     val list = rememberLazyListState()
@@ -115,7 +116,7 @@ fun AiChatPanel(
     fun content(): AiPayload? = runCatching { host?.aiContext() }.getOrNull()
 
     fun send(text: String) {
-        if (text.isBlank() || session.streaming) return
+        if (text.isBlank() || !session.loaded || session.streaming) return
         session.send(text, fileName, content(), canEdit, host?.aiPart)
         input = ""
     }
@@ -188,7 +189,12 @@ fun AiChatPanel(
                 Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.size(8.dp))
                 Text(stringResource(R.string.ai_chat_title), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                IconButton(onClick = { confirmNew = true }, enabled = session.messages.isNotEmpty()) {
+                if (session.earlier.isNotEmpty()) {
+                    IconButton(onClick = { showEarlier = true }) {
+                        Icon(Icons.Filled.History, contentDescription = stringResource(R.string.ai_chat_earlier))
+                    }
+                }
+                IconButton(onClick = { session.newChat() }, enabled = session.messages.isNotEmpty()) {
                     Icon(Icons.Filled.AddComment, contentDescription = stringResource(R.string.ai_chat_new))
                 }
                 IconButton(onClick = onClose) { Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.ai_chat_close)) }
@@ -297,15 +303,7 @@ fun AiChatPanel(
         }
     }
 
-    if (confirmNew) {
-        AlertDialog(
-            onDismissRequest = { confirmNew = false },
-            title = { Text(stringResource(R.string.ai_chat_new)) },
-            text = { Text(stringResource(R.string.ai_chat_new_confirm)) },
-            confirmButton = { TextButton(onClick = { confirmNew = false; session.newChat() }) { Text(stringResource(R.string.ai_chat_new)) } },
-            dismissButton = { TextButton(onClick = { confirmNew = false }) { Text(stringResource(R.string.action_cancel)) } },
-        )
-    }
+    if (showEarlier) EarlierChatsDialog(session) { showEarlier = false }
     preview?.let { m ->
         val edit = m.edit
         if (edit == null) { preview = null } else {

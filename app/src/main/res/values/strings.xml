@@ -468,7 +468,6 @@
     <string name="ics_description">Description</string>
     <string name="ai_chat_title">AI chat</string>
     <string name="ai_chat_new">New chat</string>
-    <string name="ai_chat_new_confirm">Start a new chat? This conversation will be deleted.</string>
     <string name="ai_chat_close">Close the chat</string>
     <string name="ai_chat_empty">Ask anything about this file, or ask for a change (for example \"fix the spelling\"). You\'ll see each change first and decide whether to apply it.</string>
     <string name="ai_chat_empty_read_only">Ask anything about this file. The AI can read it here but can\'t change it.</string>
@@ -943,4 +942,9 @@
         <item quantity="other">Make a PDF from %d pictures</item>
     </plurals>
     <string name="ai_chat_resize">Drag to resize the chat</string>
+    <string name="ai_chat_earlier">Earlier chats</string>
+    <string name="ai_chat_rename">Rename chat</string>
+    <string name="ai_chat_delete">Delete chat</string>
+    <string name="ai_chat_delete_confirm">Delete “%1$s”? This can\'t be undone.</string>
+    <string name="ai_chat_untitled">Chat</string>
 </resources>

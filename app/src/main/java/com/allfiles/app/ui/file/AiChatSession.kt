@@ -1,5 +1,7 @@
 package com.allfiles.app.ui.file
 
+import com.allfiles.app.ai.ChatInfo
+import com.allfiles.app.ai.ChatHistory
 import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -50,19 +52,36 @@ class ChatSession(private val context: Context, val recentId: Long) {
     private var job: Job? = null
     private var nextId = System.currentTimeMillis()
 
+    /** Earlier conversations about this file, newest first. */
+    var earlier by mutableStateOf<List<ChatInfo>>(emptyList())
+        private set
+    private val store = ChatStore.of(context)
+    private var chatId = nextId
+    private var title: String? = null
+    /** Switching between conversations: nothing may be sent or switched meanwhile. */
+    private var switching = false
+
     init {
         scope.launch {
-            val saved = ChatStore.load(context, recentId)
-            // An answer that was still coming in when the app closed is incomplete.
-            messages.addAll(saved.map { if (!it.isUser && it.text.isEmpty() && it.edit == null && it.error == null) it.copy(error = ChatErrors.INTERRUPTED) else it })
+            show(store.load(recentId))
+            earlier = store.list(recentId)
             loaded = true
         }
     }
 
+    private fun show(chat: ChatHistory) {
+        chatId = chat.id.takeIf { it != 0L } ?: nextId++
+        title = chat.title
+        val saved = chat.messages
+        messages.clear()
+        // An answer that was still coming in when the app closed is incomplete.
+        messages.addAll(saved.map { if (!it.isUser && it.text.isEmpty() && it.edit == null && it.error == null) it.copy(error = ChatErrors.INTERRUPTED) else it })
+    }
+
     private fun persist() {
         if (!scope.isActive) return
-        val snapshot = messages.toList()
-        scope.launch { ChatStore.save(context, recentId, snapshot) }
+        val snapshot = ChatHistory(messages.toList(), chatId, title)
+        scope.launch { store.save(recentId, snapshot) }
     }
 
     private fun update(id: Long, change: (ChatMsg) -> ChatMsg) {
@@ -75,7 +94,7 @@ class ChatSession(private val context: Context, val recentId: Long) {
      * [canEdit]: the open viewer can take a changed version back. [part]: which part of the file [payload] is.
      */
     fun send(text: String, fileName: String, payload: AiPayload?, canEdit: Boolean, part: String?) {
-        if (streaming || text.isBlank()) return
+        if (!loaded || streaming || switching || text.isBlank()) return
         val user = ChatMsg(nextId++, ChatMsg.ROLE_USER, text.trim().take(ChatLimits.MAX_MESSAGE_CHARS))
         messages.add(user)
         val history = wireHistory(messages.toList())
@@ -140,11 +159,42 @@ class ChatSession(private val context: Context, val recentId: Long) {
         scope.cancel()
     }
 
-    /** Starts over: the conversation is deleted. */
-    fun newChat() {
-        stop()
+    /** Keeps this conversation with the earlier ones and starts an empty one. */
+    fun newChat() = switch {
         messages.clear()
-        persist()
+        chatId = nextId++
+        title = null
+        store.save(recentId, ChatHistory())
+    }
+
+    /** Opens an earlier conversation; the one on screen joins the list. */
+    fun openChat(id: Long) = switch {
+        val chat = store.open(recentId, id)
+        if (chat != null) show(chat)
+    }
+
+    /** Puts the open conversation away safely, then runs [then]. If it can't be saved, it stays open. */
+    private fun switch(then: suspend () -> Unit) {
+        if (switching || !loaded) return
+        switching = true
+        scope.launch {
+            try {
+                job?.let { it.cancel(); it.join() }
+                forgetUndo() // "Undo" only works for the conversation that made the last change
+                if (store.archive(recentId, ChatHistory(messages.toList(), chatId, title))) then()
+                earlier = store.list(recentId)
+            } finally {
+                switching = false
+            }
+        }
+    }
+
+    fun renameChat(id: Long, name: String) {
+        scope.launch { store.rename(recentId, id, name); earlier = store.list(recentId) }
+    }
+
+    fun deleteChat(id: Long) {
+        scope.launch { store.delete(recentId, id); earlier = store.list(recentId) }
     }
 
     /** Sends the last question again after a failed answer. */

@@ -464,7 +464,6 @@
     <string name="ics_description">תיאור</string>
     <string name="ai_chat_title">צ\'אט AI</string>
     <string name="ai_chat_new">צ\'אט חדש</string>
-    <string name="ai_chat_new_confirm">להתחיל צ\'אט חדש? השיחה הזאת תימחק.</string>
     <string name="ai_chat_close">סגירת הצ\'אט</string>
     <string name="ai_chat_empty">אפשר לשאול כל שאלה על הקובץ, או לבקש שינוי (למשל \"תקן את האיות\"). כל שינוי יוצג קודם, ואתם מחליטים אם להחיל אותו.</string>
     <string name="ai_chat_empty_read_only">אפשר לשאול כל שאלה על הקובץ. ה-AI יכול לקרוא אותו כאן, אבל לא לשנות אותו.</string>
@@ -947,4 +946,9 @@
         <item quantity="other">יצירת PDF מ-%d תמונות</item>
     </plurals>
     <string name="ai_chat_resize">גררו כדי לשנות את גודל הצ\'אט</string>
+    <string name="ai_chat_earlier">שיחות קודמות</string>
+    <string name="ai_chat_rename">שינוי שם השיחה</string>
+    <string name="ai_chat_delete">מחיקת השיחה</string>
+    <string name="ai_chat_delete_confirm">למחוק את \"%1$s\"? אי אפשר לבטל את זה.</string>
+    <string name="ai_chat_untitled">שיחה</string>
 </resources>
