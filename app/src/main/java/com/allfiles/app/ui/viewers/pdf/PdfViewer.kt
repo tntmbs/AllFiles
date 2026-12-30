@@ -313,6 +313,19 @@ class PdfDocViewModel(app: Application, val file: OpenedFile) : AndroidViewModel
         }
     }
 
+    // The AI chat reads the PDF's text (it can't change it). Read once per version of the file.
+    override val supportsAiChat: Boolean get() = loaded || useFallback
+    private var aiText: Pair<Int, String?>? = null
+    override suspend fun aiRead(): com.allfiles.app.ai.AiPayload? {
+        val version = fragmentKey
+        val text = aiText?.takeIf { it.first == version }?.second ?: withContext(Dispatchers.IO) {
+            val app = getApplication<Application>()
+            com.tom_roush.pdfbox.android.PDFBoxResourceLoader.init(app)
+            PdfPages.text(app.appContainer.fileAccess.readAll(file.readUri, MAX_PDF_EDIT_BYTES))
+        }.also { aiText = version to it }
+        return text?.let { com.allfiles.app.ai.AiPayload(com.allfiles.app.ai.AiPayload.FORMAT_TEXT, text = it) }
+    }
+
     override val canPrintHtml: Boolean get() = false
     // Page editing works on every phone (also with the simple viewer); drawing only where androidx.pdf allows it.
     override val canEdit: Boolean get() = loaded || useFallback

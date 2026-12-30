@@ -63,7 +63,7 @@ On GitHub: your repository → **Settings → Secrets and variables → Actions*
 | `ALLFILES_KEYSTORE_PASSWORD` | Keystore password |
 | `ALLFILES_KEY_ALIAS` | `allfiles` |
 | `ALLFILES_KEY_PASSWORD` | Key password |
-| `GOOGLE_SERVICES_JSON_BASE64` | (Optional) `app\google-services.json` as base64. Without it, sign-in, AI and announcements are off in the release. |
+| `GOOGLE_SERVICES_JSON_BASE64` | `app\google-services.json` as base64. Without it, sign-in, AI and announcements would be off, so the release stops. |
 
 To get the base64 text and copy it to the clipboard:
 
@@ -79,7 +79,7 @@ To get the base64 text and copy it to the clipboard:
 
 | Name | Value |
 |---|---|
-| `AI_SERVER_URL` | Your Cloudflare Worker address, e.g. `https://allfiles-ai.<you>.workers.dev` (see `server/README.md`) |
+| `AI_SERVER_URL` | Your Cloudflare Worker address, e.g. `https://allfiles-ai.<you>.workers.dev` (see `server/README.md`). Without it the release stops. |
 
 > `google-services.json` is not really secret (it ships inside every APK), but it is kept out of git so the
 > repository can be public without your Firebase project in it.

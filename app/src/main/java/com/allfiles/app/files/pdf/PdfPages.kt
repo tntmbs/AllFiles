@@ -40,6 +40,23 @@ object PdfPages {
 
     fun pageCount(bytes: ByteArray): Int = PDDocument.load(bytes).use { it.numberOfPages }
 
+    /** The words of the PDF, page by page. Null when it has none (scanned pages are pictures). */
+    fun text(bytes: ByteArray, maxChars: Int = 3_000_000): String? = PDDocument.load(bytes).use { doc ->
+        val stripper = com.tom_roush.pdfbox.text.PDFTextStripper()
+        val out = StringBuilder()
+        var any = false
+        for (n in 1..doc.numberOfPages) {
+            if (out.length > maxChars) break
+            stripper.startPage = n
+            stripper.endPage = n
+            val page = runCatching { stripper.getText(doc).trim() }.getOrDefault("")
+            if (page.isEmpty()) continue
+            any = true
+            out.append("[Page ").append(n).append("]\n").append(page).append('\n')
+        }
+        if (any) out.toString() else null
+    }
+
     /** Rotates a page by [degrees] (a multiple of 90; negative turns left). */
     fun rotate(bytes: ByteArray, index: Int, degrees: Int): ByteArray? = edit(bytes) { doc ->
         val page = doc.pages.getOrNull(index) ?: return@edit null
@@ -126,6 +143,84 @@ object PdfPages {
         PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
             cs.drawImage(image, x, y, w, h)
         }
+    }
+
+    /** Puts all pages of [other] after page [after]. Throws [PdfProtectedException] when [other] is protected. */
+    fun insert(bytes: ByteArray, after: Int, other: ByteArray): ByteArray? = try {
+        PDDocument.load(other).use { src ->
+            if (src.isEncrypted) throw PdfProtectedException()
+            edit(bytes) { doc ->
+                val n = doc.numberOfPages
+                if (after !in 0 until n || src.numberOfPages == 0) return@edit null
+                com.tom_roush.pdfbox.multipdf.PDFMergerUtility().appendDocument(doc, src)
+                var last = doc.getPage(after)
+                if (after < n - 1) for (i in n until doc.numberOfPages) {
+                    val page = doc.getPage(i)
+                    doc.pages.remove(page)
+                    doc.pages.insertAfter(page, last)
+                    last = page
+                }
+                doc
+            }
+        }
+    } catch (e: com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException) {
+        throw PdfProtectedException()
+    }
+
+    /** A new PDF with only the pages in [ranges] (from 0). */
+    fun extract(bytes: ByteArray, ranges: List<IntRange>): ByteArray = PDDocument.load(bytes).use { doc ->
+        com.allfiles.app.files.convert.PdfTools.toBytes { com.allfiles.app.files.convert.PdfTools.extract(doc, ranges, it) }
+    }
+
+    /**
+     * Draws the same picture in the middle of every page, as large as fits in [part] of it. [makeImage] is asked once for
+     * each way the pages are turned, and must turn the picture as in [placeImage]; [width] and [height] are the upright picture's.
+     */
+    fun watermark(bytes: ByteArray, width: Int, height: Int, part: Float, makeImage: (PDDocument, Int) -> PDImageXObject): ByteArray? = edit(bytes) { doc ->
+        val images = HashMap<Int, PDImageXObject>()
+        for (page in doc.pages) {
+            val turned = ((page.rotation % 360) + 360) % 360
+            val (pw, ph) = page.cropBox.let { if (turned % 180 == 0) it.width to it.height else it.height to it.width }
+            val k = minOf(pw * part / width, ph * part / height)
+            val fw = width * k / pw
+            val fh = height * k / ph
+            val at = toPageSpace(page.cropBox, turned, PageRect((1 - fw) / 2, (1 - fh) / 2, (1 + fw) / 2, (1 + fh) / 2))
+            val image = images.getOrPut(turned) { makeImage(doc, turned) }
+            PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { it.drawImage(image, at[0], at[1], at[2], at[3]) }
+        }
+        doc
+    }
+
+    /** Where page numbers go: top or bottom, and 0 = left, 0.5 = middle, 1 = right. */
+    data class NumberPlace(val top: Boolean, val side: Float)
+
+    /** Writes the page's number on every page from [firstPage] (from 0) on, counting from [startAt]; "3 / 10" with [total]. */
+    fun numberPages(bytes: ByteArray, place: NumberPlace, firstPage: Int, startAt: Int, total: Boolean, size: Float = 11f): ByteArray? = edit(bytes) { doc ->
+        val font = com.tom_roush.pdfbox.pdmodel.font.PDType1Font.HELVETICA
+        val n = doc.numberOfPages
+        if (firstPage !in 0 until n) return@edit null
+        for (i in firstPage until n) {
+            val page = doc.getPage(i)
+            val turned = ((page.rotation % 360) + 360) % 360
+            val (pw, ph) = page.cropBox.let { if (turned % 180 == 0) it.width to it.height else it.height to it.width }
+            val number = startAt + i - firstPage
+            val text = if (total) "$number / ${startAt + n - 1 - firstPage}" else number.toString()
+            val w = font.getStringWidth(text) / 1000 * size
+            val margin = 28f
+            // The start of the text's line, as the reader sees the page.
+            val x = margin + (pw - 2 * margin - w) * place.side
+            val y = if (place.top) margin + size * 0.7f else ph - margin
+            val at = toPageSpace(page.cropBox, turned, PageRect(x / pw, y / ph, x / pw, y / ph))
+            PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
+                cs.beginText()
+                cs.setFont(font, size)
+                cs.setNonStrokingColor(0f)
+                cs.setTextMatrix(com.tom_roush.pdfbox.util.Matrix.getRotateInstance(Math.toRadians(turned.toDouble()), at[0], at[1]))
+                cs.showText(text)
+                cs.endText()
+            }
+        }
+        doc
     }
 
     private fun com.tom_roush.pdfbox.pdmodel.PDPageTree.getOrNull(i: Int): PDPage? = if (i in 0 until count) get(i) else null

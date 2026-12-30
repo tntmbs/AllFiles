@@ -113,9 +113,58 @@ class EpubViewModel(app: Application, private val file: OpenedFile) : AndroidVie
 
     private var lastSaved: ByteArray? = null
 
+    private class State(val book: EpubBook?, val edits: Map<String, String>, val meta: com.allfiles.app.files.misc.EpubMeta)
+    private val history = com.allfiles.app.ui.viewers.EditSteps(
+        capture = { State(book, chapterEdits, meta) },
+        restore = { s: State -> book = s.book; chapterEdits = s.edits; meta = s.meta; keepChapter(); shape++ },
+    )
+    val steps: com.allfiles.app.ui.viewers.EditSteps<*> get() = history
+
+    /** Goes up when paragraphs or chapters come or go other than by typing. */
+    var shape by mutableIntStateOf(0)
+        private set
+    private var savedBook: EpubBook? = null
+    var message by mutableStateOf<Int?>(null)
+
+    private fun keepChapter() { chapter = chapter.coerceIn(0, ((book?.chapters?.size ?: 1) - 1).coerceAtLeast(0)) }
+
+    fun changeMeta(new: com.allfiles.app.files.misc.EpubMeta) { history.before("meta"); meta = new }
+
+    /** Changes the chapters of the book; [open] is the chapter to show then. */
+    private fun rebuild(open: Int, block: (EpubBook) -> EpubBook?) {
+        val b = book ?: return
+        viewModelScope.launch {
+            val new = withContext(Dispatchers.Default) { runCatching { block(b) }.getOrNull() }
+            if (book !== b || !editingState) return@launch
+            if (new == null) { message = R.string.epub_cant_change_chapters; return@launch }
+            history.before()
+            book = new
+            chapterEdits = chapterEdits.filterKeys { it in new.files }
+            chapter = open
+            keepChapter()
+            shape++
+        }
+    }
+
+    fun moveChapter(from: Int, to: Int) = rebuild(if (chapter == from) to else if (chapter == to) from else chapter) { com.allfiles.app.files.misc.EpubChapters.move(it, from, to) }
+    fun removeChapter(i: Int) = rebuild(if (i < chapter) chapter - 1 else chapter) { com.allfiles.app.files.misc.EpubChapters.remove(it, i) }
+    fun addChapter(title: String, text: String) = chapter.let { at -> rebuild(at + 1) { com.allfiles.app.files.misc.EpubChapters.add(it, at, title.trim(), paragraphsOf(text)) } }
+
+    fun addParagraphs(text: String) {
+        val path = openPath ?: return
+        val new = com.allfiles.app.files.misc.EpubChapters.addParagraphs(chapterSource(path), paragraphsOf(text))
+        if (new == null) { message = R.string.epub_cant_change_chapters; return }
+        history.split()
+        setChapterSource(path, new)
+        history.split()
+        shape++
+    }
+
+    private fun paragraphsOf(text: String) = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
+
     override val canEdit: Boolean get() = !loading && errorRes == null && book?.opfPath?.isNotEmpty() == true
     override val isEditing: Boolean get() = editingState
-    override val isDirty: Boolean get() = meta != savedMeta || chapterEdits.isNotEmpty()
+    override val isDirty: Boolean get() = editingState && (meta != savedMeta || chapterEdits.isNotEmpty() || book !== savedBook)
 
     private fun opfText(): String? = book?.let { b -> b.files[b.opfPath]?.toString(Charsets.UTF_8) }
 
@@ -125,12 +174,17 @@ class EpubViewModel(app: Application, private val file: OpenedFile) : AndroidVie
         savedMeta = m
         meta = m
         chapterEdits = emptyMap()
+        savedBook = book
+        history.clear()
         editingState = true
     }
 
     override fun discardChanges() {
         meta = savedMeta
         chapterEdits = emptyMap()
+        if (editingState) book = savedBook
+        history.clear()
+        keepChapter()
         editingState = false
     }
 
@@ -140,7 +194,69 @@ class EpubViewModel(app: Application, private val file: OpenedFile) : AndroidVie
 
     fun setChapterSource(path: String, text: String) {
         val original = book?.files?.get(path)?.toString(Charsets.UTF_8)
+        history.before(path)
         chapterEdits = if (text == original) chapterEdits - path else chapterEdits + (path to text)
+    }
+
+    // The AI chat reads the whole book, and can change the plain paragraphs of the chapter on screen.
+    private var beforeAi: Map<String, String>? = null
+    private var blocksOf: Pair<String, List<com.allfiles.app.files.misc.TextBlock>> = "" to emptyList()
+    private val openPath: String? get() = book?.chapters?.let { c -> c.getOrNull(chapter.coerceIn(0, (c.size - 1).coerceAtLeast(0)))?.path }
+
+    private fun openBlocks(): List<com.allfiles.app.files.misc.TextBlock> {
+        val source = chapterSource(openPath ?: return emptyList())
+        if (blocksOf.first != source) blocksOf = source to com.allfiles.app.files.misc.EpubEdit.textBlocks(source, includeBlank = true)
+        return blocksOf.second
+    }
+
+    override val supportsAiChat: Boolean get() = !loading && errorRes == null && book != null
+    override val supportsAi: Boolean get() = canEdit && openBlocks().any { it.text.isNotBlank() }
+    override val aiPart: String? get() = openPath
+    override suspend fun showAiPart(part: String?): Boolean {
+        val i = book?.chapters?.indexOfFirst { it.path == part } ?: -1
+        if (i < 0) return false
+        chapter = i
+        return true
+    }
+
+    override fun aiPayload() = com.allfiles.app.ai.AiPayload(com.allfiles.app.ai.AiPayload.FORMAT_PARAGRAPHS, paragraphs = openBlocks().map { it.text }, keepCount = true)
+
+    override suspend fun aiExtra(): String? {
+        val b = book ?: return null
+        val open = openPath
+        val edits = chapterEdits
+        return withContext(Dispatchers.Default) {
+            buildString {
+                append("An e-book").append(b.title?.let { ", \"$it\"" } ?: "").append(", ${b.chapters.size} chapters. The text of all of them:\n")
+                b.chapters.forEachIndexed { i, c ->
+                    val html = edits[c.path] ?: b.files[c.path]?.toString(Charsets.UTF_8) ?: return@forEachIndexed
+                    append("[Chapter ${i + 1}: ${c.label}").append(if (c.path == open) ", the one on screen]\n" else "]\n")
+                    append(com.allfiles.app.files.TextExtractor.xmlText(html.substring(html.indexOf("<body", ignoreCase = true).coerceAtLeast(0))).lines().map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n")).append('\n')
+                }
+            }
+        }
+    }
+
+    override suspend fun applyAi(result: com.allfiles.app.ai.AiPayload): Boolean {
+        val path = openPath ?: return false
+        val texts = result.paragraphs ?: return false
+        val old = openBlocks()
+        if (texts.size != old.size) return false
+        if (!editingState) startEditing()
+        beforeAi = chapterEdits
+        history.split()
+        val changes = texts.indices.filter { texts[it] != old[it].text }.associateWith { texts[it] }
+        setChapterSource(path, com.allfiles.app.files.misc.EpubEdit.replaceBlocks(chapterSource(path), changes))
+        return true
+    }
+
+    override fun undoAi() {
+        beforeAi?.let { old ->
+            history.before()
+            chapterEdits = old.filterKeys { it in (book?.files ?: emptyMap()) }
+            shape++
+        }
+        beforeAi = null
     }
 
     private fun buildFiles(): Map<String, ByteArray> {
@@ -184,6 +300,8 @@ class EpubViewModel(app: Application, private val file: OpenedFile) : AndroidVie
         val bytes = lastSaved ?: return
         val b = runCatching { EpubBook.read(bytes) }.getOrNull() ?: return
         book = b
+        savedBook = b
+        history.clear()
         val m = com.allfiles.app.files.misc.EpubEdit.metadata(b.files[b.opfPath]?.toString(Charsets.UTF_8) ?: "")
         savedMeta = m
         meta = m

@@ -7,7 +7,7 @@ import java.util.zip.ZipInputStream
 import javax.xml.parsers.DocumentBuilderFactory
 
 /** A chapter of an e-book: its path inside the book and a label for the chapter list. */
-data class EpubChapter(val path: String, val label: String)
+data class EpubChapter(val path: String, val label: String, /** Its place among all entries of the reading order. */ val ref: Int = -1)
 
 /**
  * An .epub book held in memory: its files, title and reading order. The reader shows chapters in a WebView
@@ -44,6 +44,11 @@ class EpubBook(
                     files[e.name.trimStart('/')] = out.toByteArray()
                 }
             }
+            return of(files)
+        }
+
+        /** The book made of [files]. */
+        fun of(files: Map<String, ByteArray>): EpubBook {
             val container = files["META-INF/container.xml"]?.let(::xml) ?: throw IllegalArgumentException("not an epub")
             val opfPath = byLocalName(container, "rootfile").firstOrNull()?.getAttribute("full-path")
                 ?: throw IllegalArgumentException("no rootfile")
@@ -68,11 +73,22 @@ class EpubBook(
                 }
             }
 
-            val chapters = byLocalName(opf, "itemref").mapNotNull { ref ->
-                val (path, type) = manifest[ref.getAttribute("idref")] ?: return@mapNotNull null
-                if (!type.contains("html")) return@mapNotNull null
-                path
-            }.mapIndexed { i, path -> EpubChapter(path, labels[path] ?: "${i + 1}") }
+            // Newer books have a page of links instead.
+            if (labels.isEmpty()) byLocalName(opf, "item").firstOrNull { "nav" in it.getAttribute("properties").split(' ') }?.let { item ->
+                val path = resolve(base, item.getAttribute("href"))
+                val dir = if ('/' in path) path.substringBeforeLast('/') + "/" else ""
+                val link = Regex("<a\\s[^>]*?href\\s*=\\s*[\"']([^\"']*)[\"'][^>]*>(.*?)</a>", RegexOption.DOT_MATCHES_ALL)
+                for (m in link.findAll(files[path]?.toString(Charsets.UTF_8) ?: "")) {
+                    val label = EpubEdit.decode(m.groupValues[2].replace(Regex("<[^>]*>"), "")).trim()
+                    if (label.isNotEmpty()) labels.putIfAbsent(resolve(dir, EpubEdit.decode(m.groupValues[1]).substringBefore('#')), label)
+                }
+            }
+
+            val chapters = byLocalName(opf, "itemref").mapIndexedNotNull { at, ref ->
+                val (path, type) = manifest[ref.getAttribute("idref")] ?: return@mapIndexedNotNull null
+                if (!type.contains("html")) return@mapIndexedNotNull null
+                path to at
+            }.mapIndexed { i, (path, at) -> EpubChapter(path, labels[path] ?: "${i + 1}", at) }
             return EpubBook(title, chapters, files, opfPath)
         }
 

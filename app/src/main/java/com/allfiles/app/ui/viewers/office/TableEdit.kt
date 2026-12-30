@@ -55,6 +55,16 @@ class TableEdit(val origIndex: Int, rows: List<List<String>>) {
         return count
     }
 
+    class State(val rows: List<Pair<Row, List<String>>>, val structureChanged: Boolean)
+
+    fun snapshot() = State(rows.map { it to it.cells.toList() }, structureChanged)
+
+    fun restore(s: State) {
+        for ((row, cells) in s.rows) for (i in cells.indices) if (row.cells[i] != cells[i]) row.cells[i] = cells[i]
+        if (rows.toList() != s.rows.map { it.first }) { rows.clear(); rows.addAll(s.rows.map { it.first }) }
+        structureChanged = s.structureChanged
+    }
+
     fun texts(): List<List<String>> = rows.map { it.cells.toList() }
 
     fun toEdit() = DocxIO.EditTable(origIndex, rows.map { DocxIO.EditRow(it.origRow, it.cells.toList(), it.changed) })

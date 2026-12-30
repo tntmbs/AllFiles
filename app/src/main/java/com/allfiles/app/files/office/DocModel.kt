@@ -3,13 +3,44 @@ package com.allfiles.app.files.office
 import com.allfiles.app.files.HtmlExport
 import java.util.Base64
 
-/** A run of text with simple formatting. */
+/** A run of text with its formatting. */
 data class DocRun(
     val text: String,
     val bold: Boolean = false,
     val italic: Boolean = false,
     val underline: Boolean = false,
-)
+    val strike: Boolean = false,
+    /** Points, or null for the paragraph style's own size. */
+    val size: Float? = null,
+    /** "RRGGBB", or null for the normal colour. */
+    val color: String? = null,
+    /** Where a link goes: an address, or "#name" for a place in the document. */
+    val link: String? = null,
+    /** Which run of the file's paragraph this is; an edit keeps the parts of its look the app doesn't know (the font...). */
+    val src: Int? = null,
+) {
+    val look: DocLook get() = DocLook(bold, italic, underline, strike, size, color, link, src)
+}
+
+/** The look of one letter: a [DocRun] without its text. */
+data class DocLook(
+    val bold: Boolean = false,
+    val italic: Boolean = false,
+    val underline: Boolean = false,
+    val strike: Boolean = false,
+    val size: Float? = null,
+    val color: String? = null,
+    val link: String? = null,
+    val src: Int? = null,
+) {
+    /** The same without a link and its blue underlined look. */
+    fun plain() = if (link == null) this else copy(link = null, underline = false, color = null)
+}
+
+/** Alignment by reading direction: START is right in a Hebrew paragraph. */
+enum class ParaAlign { START, CENTER, END, JUSTIFY }
+
+enum class ListKind { NONE, BULLET, NUMBER }
 
 /** One block of a readable document (Word, OpenDocument text, RTF...). */
 sealed interface DocBlock {
@@ -24,6 +55,7 @@ sealed interface DocBlock {
         val listPrefix: String? = null,
         val listLevel: Int = 0,
         val editIndex: Int? = null,
+        val align: ParaAlign = ParaAlign.START,
     ) : DocBlock {
         val text: String get() = runs.joinToString("") { it.text }
     }
@@ -48,6 +80,11 @@ data class SlideModel(
     val notes: String? = null,
     /** For each table: true when its cell texts can be edited (no merged cells). */
     val tableEditable: List<Boolean> = emptyList(),
+    /** Everything on the slide with its place, back to front (.pptx only). */
+    val shapes: List<SlideShapeModel> = emptyList(),
+    /** The slide's size in points. */
+    val width: Float = 720f,
+    val height: Float = 540f,
 )
 
 data class TextBoxModel(val paragraphs: List<String>, val isTitle: Boolean = false, val editable: Boolean = false)
@@ -61,7 +98,14 @@ data class SheetModel(
     val truncated: Boolean = false,
     /** Column A is on the right. */
     val rtl: Boolean = false,
-)
+    /** How the cells look, in the shape of [rows]; null = plain. */
+    val looks: List<List<CellLook?>> = emptyList(),
+    val merged: List<CellRange> = emptyList(),
+    /** Rows hidden in the file (by a filter, for example). */
+    val hidden: Set<Int> = emptySet(),
+) {
+    fun look(r: Int, c: Int): CellLook? = looks.getOrNull(r)?.getOrNull(c)
+}
 
 /** HTML for printing documents, slides and spreadsheets. Every block gets dir="auto" for Hebrew. */
 object OfficeHtml {
@@ -76,6 +120,10 @@ object OfficeHtml {
             if (r.bold) t = "<b>$t</b>"
             if (r.italic) t = "<i>$t</i>"
             if (r.underline) t = "<u>$t</u>"
+            if (r.strike) t = "<s>$t</s>"
+            val css = listOfNotNull(r.size?.let { "font-size:${it}pt" }, r.color?.let { "color:#$it" })
+            if (css.isNotEmpty()) t = "<span style=\"${css.joinToString(";")}\">$t</span>"
+            if (r.link != null && !r.link.startsWith("#")) t = "<a href=\"${HtmlExport.escape(r.link)}\">$t</a>"
             append(t)
         }
     }
@@ -95,7 +143,11 @@ object OfficeHtml {
             is DocBlock.Para -> {
                 val tag = if (b.heading in 1..6) "h${b.heading}" else "p"
                 val prefix = b.listPrefix?.let { HtmlExport.escape(it) + " " } ?: ""
-                val indent = if (b.listLevel > 0 || b.listPrefix != null) " style=\"margin-inline-start:${(b.listLevel + 1) * 20}px\"" else ""
+                val css = listOfNotNull(
+                    if (b.listLevel > 0 || b.listPrefix != null) "margin-inline-start:${(b.listLevel + 1) * 20}px" else null,
+                    when (b.align) { ParaAlign.CENTER -> "text-align:center"; ParaAlign.END -> "text-align:end"; ParaAlign.JUSTIFY -> "text-align:justify"; ParaAlign.START -> null },
+                )
+                val indent = if (css.isEmpty()) "" else " style=\"${css.joinToString(";")}\""
                 append("<$tag dir=\"auto\"$indent>").append(prefix).append(runs(b.runs)).append("</$tag>\n")
             }
             is DocBlock.Table -> append(table(b.rows))
@@ -117,10 +169,35 @@ object OfficeHtml {
         }
     }, ".slide { border: 1px solid #999; padding: 12px; margin-bottom: 16px; page-break-inside: avoid; }")
 
+    /** A sheet with its cells' looks and merged cells, without the hidden rows. */
+    private fun sheet(s: SheetModel): String = buildString {
+        append("<table>")
+        s.rows.forEachIndexed { r, row ->
+            if (r in s.hidden) return@forEachIndexed
+            append("<tr>")
+            row.forEachIndexed cells@{ c, text ->
+                val m = s.merged.firstOrNull { (r to c) in it }
+                if (m != null && (m.row1 != r || m.col1 != c)) return@cells
+                val l = s.look(r, c)
+                val css = listOfNotNull(
+                    l?.fill?.let { "background:#$it" }, l?.color?.let { "color:#$it" }, if (l?.bold == true) "font-weight:bold" else null,
+                    if (l?.italic == true) "font-style:italic" else null, if (l?.underline == true) "text-decoration:underline" else null,
+                    l?.size?.let { "font-size:${it}pt" }, l?.align?.let { "text-align:${it.name.lowercase()}" },
+                )
+                append("<td dir=\"auto\"")
+                if (m != null) append(" colspan=\"${m.cols.count()}\" rowspan=\"${m.rows.count { it !in s.hidden }}\"")
+                if (css.isNotEmpty()) append(" style=\"${css.joinToString(";")}\"")
+                append(">").append(HtmlExport.escape(text)).append("</td>")
+            }
+            append("</tr>")
+        }
+        append("</table>")
+    }
+
     fun sheets(title: String, sheets: List<SheetModel>): String = wrap(title, buildString {
         for (s in sheets) {
             append("<h3 dir=\"auto\">").append(HtmlExport.escape(s.name)).append("</h3>")
-            if (s.rtl) append("<div dir=\"rtl\">").append(table(s.rows)).append("</div>") else append(table(s.rows))
+            if (s.rtl) append("<div dir=\"rtl\">").append(sheet(s)).append("</div>") else append(sheet(s))
         }
     })
 

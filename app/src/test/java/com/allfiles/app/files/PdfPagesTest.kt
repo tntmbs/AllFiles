@@ -59,4 +59,70 @@ class PdfPagesTest {
         assertArrayEquals(floatArrayOf(100f, 0f, 100f, 100f), PdfPages.toPageSpace(box, 180, r), 0.01f)
         assertArrayEquals(floatArrayOf(150f, 200f, 50f, 200f), PdfPages.toPageSpace(box, 270, r), 0.01f)
     }
+
+    @Test fun readsTheWordsPageByPage() {
+        assertNull(PdfPages.text(pdf()))
+        val bytes = PDDocument().use { doc ->
+            for (word in listOf("first", null, "third")) {
+                val page = PDPage(PDRectangle(300f, 300f)); doc.addPage(page)
+                if (word != null) com.tom_roush.pdfbox.pdmodel.PDPageContentStream(doc, page).use { c ->
+                    c.beginText(); c.setFont(com.tom_roush.pdfbox.pdmodel.font.PDType1Font.HELVETICA, 12f); c.newLineAtOffset(20f, 200f); c.showText(word); c.endText()
+                }
+            }
+            ByteArrayOutputStream().also { doc.save(it) }.toByteArray()
+        }
+        assertEquals("[Page 1]\nfirst\n[Page 3]\nthird\n", PdfPages.text(bytes))
+    }
+
+    @Test fun insertsAnotherPdf() {
+        val other = PdfPages.delete(PdfPages.delete(pdf(), 0)!!, 0)!!.let { PdfPages.duplicate(it, 0)!! } // 300, 300
+        assertEquals(listOf(100, 300, 300, 200, 300), widths(PdfPages.insert(pdf(), 0, other)!!))
+        assertEquals(listOf(100, 200, 300, 300, 300), widths(PdfPages.insert(pdf(), 2, other)!!))
+        val protected = PDDocument.load(pdf()).use { d ->
+            d.protect(com.tom_roush.pdfbox.pdmodel.encryption.StandardProtectionPolicy("a", "b", com.tom_roush.pdfbox.pdmodel.encryption.AccessPermission()))
+            ByteArrayOutputStream().also { d.save(it) }.toByteArray()
+        }
+        org.junit.Assert.assertThrows(com.allfiles.app.files.pdf.PdfProtectedException::class.java) { PdfPages.insert(pdf(), 0, protected) }
+    }
+
+    @Test fun savesSomePages() {
+        val turned = PdfPages.rotate(pdf(), 2, 90)!!
+        val out = PdfPages.extract(turned, listOf(2..2, 0..1))
+        assertEquals(listOf(300, 100, 200), widths(out))
+        assertEquals(listOf(90, 0, 0), rotations(out))
+    }
+
+    @Test fun numbersThePages() {
+        var p = pdf()
+        for (i in 1..3) p = PdfPages.rotate(p, 1, 90)!!
+        val out = PdfPages.numberPages(p, PdfPages.NumberPlace(top = false, side = 0.5f), firstPage = 1, startAt = 5, total = true)!!
+        assertEquals("[Page 2]\n5 / 6\n[Page 3]\n6 / 6\n", PdfPages.text(out))
+        // Upright and in the bottom middle, also on a turned page.
+        PDDocument.load(out).use { d ->
+            for (n in 2..3) {
+                val seen = ArrayList<com.tom_roush.pdfbox.text.TextPosition>()
+                object : com.tom_roush.pdfbox.text.PDFTextStripper() {
+                    override fun processTextPosition(t: com.tom_roush.pdfbox.text.TextPosition) { seen.add(t) }
+                }.apply { startPage = n; endPage = n }.getText(d)
+                val t = seen.first()
+                assertEquals(d.getPage(n - 1).rotation.toFloat(), t.dir) // upright once the page is turned
+                val page = d.getPage(n - 1)
+                val (w, h) = if (page.rotation % 180 == 0) page.mediaBox.width to page.mediaBox.height else page.mediaBox.height to page.mediaBox.width
+                assertEquals(w / 2, (seen.first().x + seen.last().let { it.x + it.width }) / 2, 1f)
+                assertEquals(h - 28, t.y, 1f)
+            }
+        }
+        assertNull(PdfPages.numberPages(p, PdfPages.NumberPlace(true, 0f), 7, 1, false))
+    }
+
+    @Test fun marksEveryPage() {
+        val turned = PdfPages.rotate(pdf(), 1, 90)!!
+        val asked = ArrayList<Int>()
+        val out = PdfPages.watermark(turned, 200, 100, 0.8f) { doc, r ->
+            asked.add(r)
+            com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject(doc, ByteArray(3).inputStream(), null, 1, 1, 8, com.tom_roush.pdfbox.pdmodel.graphics.color.PDDeviceRGB.INSTANCE)
+        }!!
+        assertEquals(listOf(0, 90), asked)
+        PDDocument.load(out).use { d -> assertEquals(listOf(1, 1, 1), d.pages.map { p -> p.resources.xObjectNames.count() }) }
+    }
 }

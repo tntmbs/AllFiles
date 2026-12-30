@@ -39,18 +39,25 @@ jobs:
         env:
           KEYSTORE_BASE64: ${{ secrets.ALLFILES_KEYSTORE_BASE64 }}
           GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+          AI_SERVER_URL: ${{ vars.AI_SERVER_URL }}
         run: |
+          missing=0
           if [ -z "$KEYSTORE_BASE64" ]; then
             echo "::error::Secret ALLFILES_KEYSTORE_BASE64 is missing (see RELEASING.md)"
-            exit 1
+            missing=1
           fi
+          if [ -z "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+            echo "::error::Secret GOOGLE_SERVICES_JSON_BASE64 is missing: sign-in, AI and announcements would be off (see RELEASING.md)"
+            missing=1
+          fi
+          if [ -z "$AI_SERVER_URL" ]; then
+            echo "::error::Variable AI_SERVER_URL is missing: the AI would not work (see RELEASING.md)"
+            missing=1
+          fi
+          if [ "$missing" = 1 ]; then exit 1; fi
           echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.jks"
           echo "ALLFILES_KEYSTORE_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
-          if [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
-            echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > app/google-services.json
-          else
-            echo "::warning::No GOOGLE_SERVICES_JSON_BASE64 secret: sign-in, AI and announcements will be off in this build."
-          fi
+          echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > app/google-services.json
 
       - name: Unit tests
         run: ./gradlew --no-daemon :app:testDebugUnitTest

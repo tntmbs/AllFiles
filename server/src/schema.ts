@@ -43,22 +43,27 @@ export function contentSize(r: EditRequest): number {
 }
 
 /**
- * Parses a provider's reply. Models sometimes wrap JSON in ```json fences or add text around it:
- * take the outermost {...}. Returns null when the reply doesn't match the requested shape.
+ * The JSON object in a provider's reply, or undefined. Models sometimes wrap it in ```json fences or add text
+ * around it. The outermost {...} is tried first: the file's own text may hold ``` too.
  */
-export function parseResult(raw: string, req: EditRequest): EditResult | null {
-  let s = raw.trim();
-  const fence = s.match(/```(?:json)?\s*([\s\S]*?)```/);
-  if (fence) s = fence[1].trim();
-  const start = s.indexOf("{");
-  const end = s.lastIndexOf("}");
-  if (start < 0 || end <= start) return null;
-  let json: unknown;
-  try {
-    json = JSON.parse(s.slice(start, end + 1));
-  } catch {
-    return null;
+export function extractJson(raw: string): unknown {
+  const fence = raw.match(/```(?:json)?\s*([\s\S]*?)```/);
+  for (const s of fence ? [raw, fence[1]] : [raw]) {
+    const start = s.indexOf("{");
+    const end = s.lastIndexOf("}");
+    if (start < 0 || end <= start) continue;
+    try {
+      return JSON.parse(s.slice(start, end + 1));
+    } catch {
+      // try the next candidate
+    }
   }
+  return undefined;
+}
+
+/** Parses a provider's reply. Returns null when it doesn't match the requested shape. */
+export function parseResult(raw: string, req: EditRequest): EditResult | null {
+  const json = extractJson(raw);
   if (req.format === "text") {
     const r = TextResult.safeParse(json);
     return r.success ? { format: "text", text: r.data.text } : null;

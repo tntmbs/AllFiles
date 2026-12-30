@@ -1,5 +1,6 @@
 package com.allfiles.app.ui.viewers.misc
 
+import com.allfiles.app.files.misc.CardText
 import android.app.Application
 import android.content.ActivityNotFoundException
 import android.content.ContentValues
@@ -88,6 +89,8 @@ class CardsViewModel(app: Application, private val file: OpenedFile, private val
     private var decoded: com.allfiles.app.files.DecodedText? = null
     private var savedText = ""
     private var doc: CardDocument? = null
+    /** The whole text was changed (by the AI), not only single items. */
+    private var replaced = false
     private var editingState by mutableStateOf(false)
     private var dirtyState by mutableStateOf(false)
 
@@ -120,7 +123,7 @@ class CardsViewModel(app: Application, private val file: OpenedFile, private val
         items = if (calendar) list.sortedBy { it.event?.start ?: Long.MAX_VALUE } else list
         contacts = list.mapNotNull { it.contact }
         events = list.mapNotNull { it.event }.sortedBy { it.start ?: Long.MAX_VALUE }
-        dirtyState = d.changed
+        dirtyState = d.changed || replaced
     }
 
     // ------------------------------------------------------------- editing
@@ -134,6 +137,7 @@ class CardsViewModel(app: Application, private val file: OpenedFile, private val
     }
 
     override fun discardChanges() {
+        replaced = false
         load(savedText)
         editingState = false
     }
@@ -166,13 +170,39 @@ class CardsViewModel(app: Application, private val file: OpenedFile, private val
     override fun markSaved() {
         val d = doc ?: return
         savedText = d.write()
+        replaced = false
         load(savedText)
     }
 
-    // The AI chat can answer questions about the contacts / events (it can't change them: the editors do that).
+    // The AI chat reads and changes the file's own text (photos are left out); see CardText.
     override val supportsAiChat: Boolean get() = !loading && errorRes == null && doc != null
-    override fun aiContext(): com.allfiles.app.ai.AiPayload? =
-        doc?.let { com.allfiles.app.ai.AiPayload(com.allfiles.app.ai.AiPayload.FORMAT_TEXT, text = it.write()) }
+    override val supportsAi: Boolean get() = canEdit
+    private var beforeAi: String? = null
+
+    override fun aiPayload(): com.allfiles.app.ai.AiPayload? =
+        doc?.let { com.allfiles.app.ai.AiPayload(com.allfiles.app.ai.AiPayload.FORMAT_TEXT, text = CardText(it.write()).text) }
+
+    override suspend fun applyAi(result: com.allfiles.app.ai.AiPayload): Boolean {
+        val old = doc?.write() ?: return false
+        val new = withContext(Dispatchers.Default) {
+            result.text?.let { CardText(old).back(it) }?.takeIf { CardText.wellFormed(it, calendar) }
+        } ?: return false
+        if (!editingState) startEditing()
+        beforeAi = old
+        replaceText(new)
+        return true
+    }
+
+    override fun undoAi() {
+        beforeAi?.let { replaceText(it) }
+        beforeAi = null
+    }
+
+    /** Shows [text] in place of the file's own; it counts as a change unless it is what was saved. */
+    private fun replaceText(text: String) {
+        replaced = text != savedText
+        load(text)
+    }
 
     override val canPrintHtml: Boolean get() = !loading && errorRes == null
     override fun printHtml(): String {

@@ -87,8 +87,15 @@ class FileTypeDetectorTest {
         assertTrue(detect("a.png").canEdit)
         // GIF, ICO and DNG are edited as a JPG/PNG/WebP copy (animated pictures become still).
         assertTrue(detect("a.gif").canEdit)
-        assertFalse(detect("a.svg").canEdit)
+        // SVG is edited as text.
+        assertTrue(detect("a.svg").canEdit && detect("a.svg").canAiEdit && detect("a.svg").isSvg)
+        assertFalse(detect("a.png").isSvg || detect("a.png").canAiEdit)
         assertTrue(detect("a.png").canPrint)
+    }
+
+    @Test fun svgPreviewIsAlwaysUtf8() {
+        assertEquals("<svg>א</svg>", com.allfiles.app.files.HtmlExport.withoutDeclaration("\uFEFF<?xml version=\"1.0\" encoding=\"UTF-16\"?><svg>א</svg>"))
+        assertEquals("<svg/>", com.allfiles.app.files.HtmlExport.withoutDeclaration("<svg/>"))
     }
 
     @Test fun capabilitiesFollowSpec() {
@@ -102,6 +109,8 @@ class FileTypeDetectorTest {
         assertFalse(detect("a.pdf").canAiEdit)
         assertTrue(detect("a.pdf").canEdit)
         assertFalse(detect("a.mp3").canPrint)
+        assertTrue(detect("a.mp3").canEdit)
+        assertFalse(detect("a.ogg").canEdit)
         assertFalse(detect("a.zip").canPrint)
     }
 

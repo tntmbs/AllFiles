@@ -58,9 +58,10 @@ class TextDiffTest {
     }
 
     @Test fun givesUpOnHugeTexts() {
-        val big = (1..3000).map { "a$it" }
-        assertNull(TextDiff.lines(big, big.reversed()))
+        val a = (1..301_000).map { "a$it" }
+        assertNull(TextDiff.lines(a, a.reversed()))
         // Same start and end are skipped, so a small change in a big text still works.
+        val big = a.take(3000)
         assertEquals(3001, TextDiff.lines(big, big + "x")!!.size)
     }
 

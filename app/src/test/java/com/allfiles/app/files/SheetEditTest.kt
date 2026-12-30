@@ -31,12 +31,35 @@ class SheetEditTest {
         return wb
     }
 
+    @Test fun listsFormulasForTheAi() {
+        book().use { wb -> assertEquals(mapOf("Data" to listOf("C1: =A1+B1"), "Other" to listOf("A1: =Data!C1*10")), SheetIO.formulas(wb)) }
+    }
+
     @Test fun dependentFormulasUpdateAfterAnEdit() {
         book().use { wb ->
             SheetIO.setCell(wb, wb.getSheet("Data"), 0, 0, "5")
             SheetIO.recalc(wb)
             assertEquals("7", SheetIO.display(wb.getSheet("Data").getRow(0).getCell(2)))
             assertEquals("70", SheetIO.display(wb.getSheet("Other").getRow(0).getCell(0)))
+        }
+    }
+
+    @Test fun aNewTableKeepsFormulasWhenRowsAreAddedAndRemoved() {
+        XSSFWorkbook().use { wb ->
+            val s = wb.createSheet("S")
+            listOf("Name", "Ann", "Bob", "Cid").forEachIndexed { r, n ->
+                s.createRow(r).apply {
+                    createCell(0).setCellValue(n)
+                    if (r > 0) { createCell(1).setCellValue(r.toDouble()); createCell(2).cellFormula = "B${r + 1}*2" }
+                }
+            }
+            SheetIO.recalc(wb)
+            val old = SheetIO.snapshot(s).rows
+            val new = listOf(old[0], old[1], listOf("New", "9", "=B3*2"), listOf("Bob", "20", "4"))
+            SheetIO.applyTable(wb, s, old, new)
+            SheetIO.recalc(wb)
+            assertEquals(listOf(listOf("Name"), listOf("Ann", "1", "2"), listOf("New", "9", "18"), listOf("Bob", "20", "40")), SheetIO.snapshot(s).rows.map { it.dropLastWhile(String::isEmpty) })
+            assertEquals("B4*2", s.getRow(3).getCell(2).cellFormula)
         }
     }
 

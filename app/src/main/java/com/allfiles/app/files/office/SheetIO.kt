@@ -97,6 +97,25 @@ object SheetIO {
         }
     }
 
+    /**
+     * Changes [sheet] from showing [old] to showing [new]. Added and removed rows really move the rows below them,
+     * and only cells whose shown value differs are written, so untouched formulas stay formulas.
+     */
+    fun applyTable(wb: Workbook, sheet: Sheet, old: List<List<String>>, new: List<List<String>>) {
+        fun key(row: List<String>) = row.dropLastWhile { it.isEmpty() }.joinToString("\u0001")
+        val from = com.allfiles.app.ai.ParagraphMatch.align(old.map(::key), new.map(::key))
+        val kept = from.filterNotNull().toSet()
+        for (r in old.indices.reversed()) if (r !in kept) deleteRow(sheet, r)
+        for ((r, row) in new.withIndex()) {
+            val was = from[r]?.let { old[it] }
+            if (was == null) insertRow(sheet, r)
+            for (c in 0 until maxOf(row.size, was?.size ?: 0)) {
+                val v = row.getOrElse(c) { "" }
+                if (v != (was?.getOrNull(c) ?: "")) runCatching { setCell(wb, sheet, r, c, v) }
+            }
+        }
+    }
+
     fun insertRow(sheet: Sheet, at: Int) {
         val last = sheet.lastRowNum
         if (sheet.physicalNumberOfRows > 0 && at <= last) sheet.shiftRows(at, last, 1, true, false)
@@ -128,6 +147,21 @@ object SheetIO {
     }
 
     private const val MAX_RECALC = 20_000
+
+    /** Every sheet's formulas as "C5: =A1+B1" (at most [max] in all). */
+    fun formulas(wb: Workbook, max: Int = 3000): Map<String, List<String>> {
+        val out = LinkedHashMap<String, List<String>>()
+        var n = 0
+        for (s in 0 until wb.numberOfSheets) {
+            val list = ArrayList<String>()
+            for (row in wb.getSheetAt(s)) for (cell in row) {
+                if (cell.cellType != CellType.FORMULA || n >= max) continue
+                runCatching { list.add("${columnName(cell.columnIndex)}${cell.rowIndex + 1}: =${cell.cellFormula}"); n++ }
+            }
+            if (list.isNotEmpty()) out[wb.getSheetName(s)] = list
+        }
+        return out
+    }
 
     /** Index of the last used column of [sheet] (-1 when empty). */
     fun lastColumn(sheet: Sheet): Int {
@@ -217,9 +251,17 @@ object SheetIO {
         }
         val cols = minOf(columns, maxColumns)
         val rows = ArrayList<List<String>>(rowsShown)
+        val looks = ArrayList<List<CellLook?>>(rowsShown)
+        val known = HashMap<Int, CellLook?>()
+        val plain = CellLook()
+        fun look(cell: Cell?): CellLook? {
+            val style = cell?.cellStyle ?: return null
+            return known.getOrPut(style.index.toInt()) { runCatching { SheetTools.look(sheet.workbook, style) }.getOrNull()?.takeIf { it.copy(format = plain.format) != plain } }
+        }
         for (r in 0 until rowsShown) {
             val row = sheet.getRow(r)
             rows.add(if (row == null) emptyList() else List(minOf(cols, row.lastCellNum.toInt().coerceAtLeast(0))) { c -> display(row.getCell(c)) })
+            looks.add(if (row == null) emptyList() else List(rows.last().size) { c -> look(row.getCell(c)) })
         }
         return SheetModel(
             name = sheet.sheetName,
@@ -227,6 +269,9 @@ object SheetIO {
             columnCount = cols,
             truncated = lastRow + 1 > maxRows || columns > maxColumns,
             rtl = runCatching { sheet.isRightToLeft }.getOrDefault(false),
+            looks = looks,
+            merged = SheetTools.merged(sheet),
+            hidden = SheetTools.hiddenRows(sheet),
         )
     }
 

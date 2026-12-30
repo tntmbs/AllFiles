@@ -30,7 +30,7 @@ class SlidesEditTest {
     }
 
     /** Two slides: "First" (title + body, a 2x2 table, notes) and "Second" (title, a picture). */
-    private fun deck(): ByteArray = XMLSlideShow().use { show ->
+    internal fun deck(): ByteArray = XMLSlideShow().use { show ->
         val layout = show.slideMasters[0].getLayout(SlideLayout.TITLE_AND_CONTENT)
         val s1 = show.createSlide(layout)
         s1.placeholders.first { it.textType == Placeholder.TITLE }.text = "First"

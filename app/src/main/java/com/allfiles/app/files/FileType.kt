@@ -84,13 +84,16 @@ data class FileType(
     val canEdit: Boolean
         get() = when (kind) {
             Kind.IMAGE -> extension in EDITABLE_IMAGE_EXTENSIONS
+            Kind.AUDIO -> extension in com.allfiles.app.files.media.SongTags.EXTENSIONS
             else -> kind.editable
         }
 
-    val canAiEdit: Boolean get() = kind.aiEditable
+    /** An SVG picture is text inside. */
+    val isSvg: Boolean get() = kind == Kind.IMAGE && extension == "svg"
+    val canAiEdit: Boolean get() = kind.aiEditable || isSvg
     val canPrint: Boolean get() = kind.printable
 
     companion object {
-        val EDITABLE_IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "bmp", "heic", "heif", "gif", "ico", "dng")
+        val EDITABLE_IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "bmp", "heic", "heif", "gif", "ico", "dng", "svg")
     }
 }

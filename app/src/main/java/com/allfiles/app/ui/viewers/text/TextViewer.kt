@@ -4,6 +4,10 @@
 
 package com.allfiles.app.ui.viewers.text
 
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.material.icons.filled.VisibilityOff
 import android.annotation.SuppressLint
 import android.app.Application
 import android.webkit.WebView
@@ -121,8 +125,8 @@ fun TextViewer(file: OpenedFile, forcedText: Boolean, onHost: (DocumentHost?) ->
             vm.readOnlyReason?.let { reason ->
                 Banner(stringResource(if (reason == ReadOnlyReason.LARGE) R.string.text_large_read_only else R.string.text_not_text_read_only))
             }
-            val hasPreview = !vm.isEditing && (vm.kind == Kind.MARKDOWN || vm.kind == Kind.HTML)
-            val editPreview = vm.isEditing && vm.hasPreviewMode && vm.preview
+            val hasPreview = !vm.isEditing && vm.hasPreviewMode
+            val editPreview = vm.isEditing && vm.hasPreviewMode && vm.preview && !vm.isSvg
             Toolbar(vm, hasPreview, onMessage)
             if (vm.isEditing && vm.isMarkdown && !editPreview) MarkdownBar(vm)
             if (vm.findOpen && !(hasPreview && vm.preview) && !editPreview) FindBar(vm, onMessage)
@@ -130,6 +134,11 @@ fun TextViewer(file: OpenedFile, forcedText: Boolean, onHost: (DocumentHost?) ->
             when {
                 hasPreview && vm.preview -> Preview(vm)
                 editPreview -> Preview(vm)
+                vm.isEditing && vm.isSvg && vm.preview -> {
+                    Box(Modifier.weight(0.4f).fillMaxWidth()) { SvgPreview(vm) }
+                    HorizontalDivider()
+                    Box(Modifier.weight(0.6f)) { Editor(vm) }
+                }
                 vm.isEditing -> Editor(vm)
                 else -> LinesView(vm)
             }
@@ -179,12 +188,12 @@ private fun Toolbar(vm: TextDocViewModel, hasPreview: Boolean, onMessage: (Int) 
         if (vm.isEditing && vm.hasPreviewMode) {
             IconButton(onClick = { vm.preview = !vm.preview }) {
                 Icon(
-                    if (vm.preview) Icons.Filled.EditNote else Icons.Filled.Visibility,
-                    contentDescription = stringResource(if (vm.preview) R.string.text_source else R.string.text_preview),
+                    if (vm.preview && !vm.isSvg) Icons.Filled.EditNote else if (vm.preview) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                    contentDescription = stringResource(if (vm.preview) (if (vm.isSvg) R.string.text_hide_preview else R.string.text_source) else R.string.text_preview),
                 )
             }
         }
-        if (!(hasPreview && vm.preview) && !(vm.isEditing && vm.preview)) {
+        if (!(hasPreview && vm.preview) && !(vm.isEditing && vm.preview && !vm.isSvg)) {
             IconButton(onClick = { vm.findOpen = !vm.findOpen; if (!vm.findOpen) vm.updateQuery("") else vm.updateQuery(vm.query) }) {
                 Icon(Icons.Filled.Search, contentDescription = stringResource(R.string.action_find))
             }
@@ -577,10 +586,34 @@ private fun Editor(vm: TextDocViewModel) {
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 private fun Preview(vm: TextDocViewModel) {
+    if (vm.isSvg) return SvgPreview(vm)
     val dark = LocalIsDark.current
     val html = remember(vm.value.text, dark) {
         if (vm.kind == Kind.MARKDOWN) HtmlExport.fromMarkdown(vm.name, vm.value.text, dark) else vm.value.text
     }
+    WebPreview(html)
+}
+
+/** The SVG as a picture, drawn again shortly after each change. */
+@Composable
+private fun SvgPreview(vm: TextDocViewModel) {
+    var html by remember { mutableStateOf<String?>(HtmlExport.fromSvg(vm.value.text)) }
+    LaunchedEffect(vm.value.text) {
+        kotlinx.coroutines.delay(300)
+        val text = vm.value.text
+        html = withContext(Dispatchers.Default) { if (com.allfiles.app.files.misc.EpubEdit.wellFormed(HtmlExport.withoutDeclaration(text))) HtmlExport.fromSvg(text) else null }
+    }
+    Column(Modifier.fillMaxSize()) {
+        if (html == null) Banner(stringResource(R.string.svg_broken))
+        // While the text is half typed the last good picture stays.
+        val last = remember { mutableStateOf("") }
+        html?.let { last.value = it }
+        Box(Modifier.weight(1f)) { WebPreview(last.value) }
+    }
+}
+
+@Composable
+private fun WebPreview(html: String) {
     AndroidView(
         modifier = Modifier.fillMaxSize(),
         factory = { ctx ->
@@ -590,6 +623,8 @@ private fun Preview(vm: TextDocViewModel) {
                 settings.blockNetworkLoads = true
                 settings.allowFileAccess = false
                 settings.allowContentAccess = false
+                settings.builtInZoomControls = true
+                settings.displayZoomControls = false
                 webViewClient = object : WebViewClient() {
                     // Don't follow links out of the preview.
                     override fun shouldOverrideUrlLoading(view: WebView, request: android.webkit.WebResourceRequest) = true

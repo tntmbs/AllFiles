@@ -51,7 +51,7 @@ interface DocumentHost {
     fun aiPayload(): com.allfiles.app.ai.AiPayload? = null
 
     /** Puts the AI's answer into the editor (entering edit mode). False if it doesn't fit this file. */
-    fun applyAi(result: com.allfiles.app.ai.AiPayload): Boolean = false
+    suspend fun applyAi(result: com.allfiles.app.ai.AiPayload): Boolean = false
 
     /** Puts back what the editor had just before [applyAi]. */
     fun undoAi() {}
@@ -59,6 +59,25 @@ interface DocumentHost {
     /** True when the AI chat can at least answer questions about this file (it may not be able to change it). */
     val supportsAiChat: Boolean get() = supportsAi
 
-    /** The content the AI chat reads to answer questions (by default the same as [aiPayload]). */
+    /**
+     * The content the AI chat reads to answer questions (by default the same as [aiPayload]). While [supportsAi]
+     * is true it must be complete and in the same shape as [applyAi] takes back.
+     */
     fun aiContext(): com.allfiles.app.ai.AiPayload? = aiPayload()
+
+    /**
+     * What is sent with a question. The same as [aiContext] (it must be while [supportsAi] is true), but may take its
+     * time: viewers whose text has to be read from the file first (PDF, EPUB, databases) do it here. Any size is
+     * fine: of a large file only the parts that fit the question are sent.
+     */
+    suspend fun aiRead(): com.allfiles.app.ai.AiPayload? = aiContext()
+
+    /** More of the file that helps to answer questions but isn't part of what [applyAi] takes: other sheets, notes... */
+    suspend fun aiExtra(): String? = null
+
+    /** Which part of the file [aiContext] is about (the open sheet's name), or null when it is the whole file. */
+    val aiPart: String? get() = null
+
+    /** Shows the part a suggested change was made for. False when the file doesn't have it any more. */
+    suspend fun showAiPart(part: String?): Boolean = true
 }

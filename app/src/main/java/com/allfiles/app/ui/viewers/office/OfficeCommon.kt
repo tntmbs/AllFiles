@@ -39,16 +39,8 @@ fun runsToAnnotated(runs: List<DocRun>): AnnotatedString = buildAnnotatedString 
     for (r in runs) {
         val start = length
         append(r.text)
-        if (r.bold || r.italic || r.underline) {
-            addStyle(
-                SpanStyle(
-                    fontWeight = if (r.bold) FontWeight.Bold else null,
-                    fontStyle = if (r.italic) FontStyle.Italic else null,
-                    textDecoration = if (r.underline) TextDecoration.Underline else null,
-                ),
-                start, length,
-            )
-        }
+        addStyle(r.look.span(), start, length)
+        if (r.link != null && !r.link.startsWith("#")) addLink(androidx.compose.ui.text.LinkAnnotation.Url(r.link), start, length)
     }
 }
 
@@ -66,13 +58,20 @@ fun headingStyle(level: Int): TextStyle {
     return base.copy(textDirection = TextDirection.Content)
 }
 
+fun com.allfiles.app.files.office.ParaAlign.textAlign(): TextAlign = when (this) {
+    com.allfiles.app.files.office.ParaAlign.START -> TextAlign.Start
+    com.allfiles.app.files.office.ParaAlign.CENTER -> TextAlign.Center
+    com.allfiles.app.files.office.ParaAlign.END -> TextAlign.End
+    com.allfiles.app.files.office.ParaAlign.JUSTIFY -> TextAlign.Justify
+}
+
 @Composable
 fun ParaBlock(p: DocBlock.Para, modifier: Modifier = Modifier) {
     val prefix = p.listPrefix
     val indent = if (prefix != null) (16 * (p.listLevel + 1)).dp else 0.dp
     Row(modifier.fillMaxWidth().padding(start = indent, top = if (p.heading > 0) 8.dp else 2.dp, bottom = 2.dp)) {
         if (prefix != null) Text("$prefix ", style = headingStyle(p.heading))
-        Text(runsToAnnotated(p.runs), style = headingStyle(p.heading), modifier = Modifier.weight(1f))
+        Text(runsToAnnotated(p.runs), style = headingStyle(p.heading).copy(textAlign = p.align.textAlign()), modifier = Modifier.weight(1f))
     }
 }
 

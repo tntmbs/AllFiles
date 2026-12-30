@@ -74,9 +74,10 @@ fun MediaViewer(file: OpenedFile, onHost: (DocumentHost?) -> Unit, onMessage: (I
     val isMidi = file.type.kind == Kind.MIDI
     val midi: MidiViewModel? = if (isMidi) viewModel(key = "midi-${file.recent.id}", factory = MidiViewModel.factory(app, file)) else null
     val trim: TrimViewModel? = if (!isMidi) viewModel(key = "trim-${file.recent.id}", factory = TrimViewModel.factory(app, file)) else null
-    DisposableEffect(midi) {
-        if (midi != null) onHost(midi)
-        onDispose { if (midi != null) onHost(null) }
+    val song: SongViewModel? = if (file.type.kind == Kind.AUDIO) viewModel(key = "song-${file.recent.id}", factory = SongViewModel.factory(app, file)) else null
+    DisposableEffect(midi, song) {
+        (midi ?: song)?.let(onHost)
+        onDispose { if (midi != null || song != null) onHost(null) }
     }
     val saveTrimmed = rememberLauncherForActivityResult(CreateDocumentAs()) { target ->
         if (target != null) trim?.export(target, onMessage)
@@ -122,6 +123,17 @@ fun MediaViewer(file: OpenedFile, onHost: (DocumentHost?) -> Unit, onMessage: (I
                 MediaController.releaseFuture(future)
             }
             controller = null
+        }
+    }
+
+    // The song file was replaced: play the new one.
+    LaunchedEffect(song?.version) {
+        if ((song?.version ?: 0) > 0) controller?.run {
+            error = null
+            val at = currentPosition
+            setMediaItem(MediaItem.Builder().setUri(file.readUri).setMediaMetadata(MediaMetadata.Builder().setTitle(file.facts.name).build()).build(), at)
+            playWhenReady = false
+            prepare()
         }
     }
 
@@ -189,11 +201,12 @@ fun MediaViewer(file: OpenedFile, onHost: (DocumentHost?) -> Unit, onMessage: (I
                 }
             })
         }
-        if (trim != null && trim.open) {
+        if (song != null && song.isEditing) SongPanel(song)
+        else if (trim != null && trim.open) {
             TrimPanel(trim, position = { controller?.currentPosition ?: 0L }, onSave = { saveTrimmed.launch(trim.copyName()) })
         }
         Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.End) {
-            if (trim != null && !trim.open) {
+            if (trim != null && !trim.open && song?.isEditing != true) {
                 TextButton(onClick = { val d = controller?.duration ?: 0L; if (d > 0) trim.start(d) else onMessage(R.string.trim_not_ready) }, enabled = controller != null && error == null) {
                     Icon(Icons.Filled.ContentCut, null)
                     Text(" " + stringResource(R.string.trim_button))
@@ -220,4 +233,4 @@ fun MediaViewer(file: OpenedFile, onHost: (DocumentHost?) -> Unit, onMessage: (I
     }
 }
 
-private fun speedLabel(s: Float) = (if (s == s.toInt().toFloat()) s.toInt().toString() else s.toString()) + "×"
+internal fun speedLabel(s: Float) = (if (s == s.toInt().toFloat()) s.toInt().toString() else s.toString()) + "×"
