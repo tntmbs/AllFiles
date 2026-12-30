@@ -552,7 +552,6 @@
     <string name="pdf_text_color">צבע</string>
     <string name="pdf_text_cover">רקע לבן (מכסה את מה שמתחת, כדי להחליף טקסט ישן)</string>
     <string name="image_animated_note">זו תמונה מונפשת. העריכה נשמרת כתמונה חדשה ללא הנפשה (הפריים הראשון); המקור נשאר מונפש.</string>
-    <string name="image_text_place_hint">הקישו על המקום בתמונה שבו הטקסט צריך להופיע.</string>
     <string name="image_apply">החלה</string>
     <string name="image_resize">שינוי גודל</string>
     <string name="image_new_size">גודל חדש: %1$d × %2$d פיקסלים</string>

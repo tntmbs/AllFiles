@@ -556,7 +556,6 @@
     <string name="pdf_text_color">Color</string>
     <string name="pdf_text_cover">White background (covers what\'s under it, to replace old text)</string>
     <string name="image_animated_note">This is an animated picture. Edits are saved as a new still picture (the first frame); the original keeps its animation.</string>
-    <string name="image_text_place_hint">Tap the picture where the text should go.</string>
     <string name="image_apply">Apply</string>
     <string name="image_resize">Resize</string>
     <string name="image_new_size">New size: %1$d × %2$d pixels</string>
