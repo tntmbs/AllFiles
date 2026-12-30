@@ -22,6 +22,27 @@ data class DbRow(val id: Any?, val cells: List<String>, val nulls: Set<Int> = em
 /** A column and whether its values can be typed in. */
 data class DbColumn(val name: String, val typeLabel: String, val editable: Boolean)
 
+/** What a column the user adds can hold. */
+enum class NewColumnType(val sqlite: String, val access: DataType) {
+    TEXT("TEXT", DataType.TEXT), LONG_TEXT("TEXT", DataType.MEMO), NUMBER("INTEGER", DataType.LONG), DECIMAL("REAL", DataType.DOUBLE),
+    DATE("DATE", DataType.SHORT_DATE_TIME), YES_NO("BOOLEAN", DataType.BOOLEAN),
+}
+
+data class NewColumn(val name: String, val type: NewColumnType)
+
+/** The names and SQL of new tables and columns. */
+object DbShape {
+    /** Whether [name] can be a new table's or column's name next to the names in [taken]. */
+    fun goodName(name: String, taken: List<String>): Boolean {
+        val n = name.trim()
+        return n.isNotEmpty() && n.length <= 64 && n.none { it < ' ' || it in ".![]`\"" } && !n.startsWith("sqlite_", true) && taken.none { it.equals(n, true) }
+    }
+
+    fun quote(name: String) = "\"" + name.replace("\"", "\"\"") + "\""
+    fun createSql(table: String, columns: List<NewColumn>) = "CREATE TABLE ${quote(table)} (" + columns.joinToString(", ") { quote(it.name) + " " + it.type.sqlite } + ")"
+    fun addSql(table: String, c: NewColumn) = "ALTER TABLE ${quote(table)} ADD COLUMN ${quote(c.name)} ${c.type.sqlite}"
+}
+
 /** Can a table be edited, and if not, why (a string resource). */
 data class TableEdit(val editable: Boolean, val reasonRes: Int? = null, val columns: List<DbColumn> = emptyList())
 
@@ -50,6 +71,9 @@ interface DbSource : Closeable {
     fun insert(table: String, values: Map<String, String>) { throw UnsupportedOperationException() }
 
     fun delete(table: String, id: Any) { throw UnsupportedOperationException() }
+
+    fun createTable(name: String, columns: List<NewColumn>) { throw UnsupportedOperationException() }
+    fun addColumn(table: String, column: NewColumn) { throw UnsupportedOperationException() }
 
     /**
      * Changes the rows [old] into [new] (cells in the order of [columns]): changed cells are set, missing rows
@@ -184,6 +208,19 @@ class AccessSource(file: File, private val writable: Boolean = false) : DbSource
         } catch (e: IllegalStateException) {
             throw DbRefusedException(e.message)
         }
+    }
+
+    private fun builder(c: NewColumn) = com.healthmarketscience.jackcess.ColumnBuilder(c.name, c.type.access)
+        .apply { if (c.type.access == DataType.TEXT) setLengthInUnits(255) }
+
+    override fun createTable(name: String, columns: List<NewColumn>) {
+        refuse { com.healthmarketscience.jackcess.TableBuilder(name).addColumns(columns.map(::builder)).toTable(db) }
+        resetIter()
+    }
+
+    override fun addColumn(table: String, column: NewColumn) {
+        refuse { builder(column).addToTable(db.getTable(table)) }
+        resetIter()
     }
 
     override fun close() = db.close()
@@ -326,6 +363,10 @@ class SqliteSource(file: File, private val writable: Boolean = false) : DbSource
         val name = idName(table) ?: throw DbRefusedException("no row id")
         refuse { db.delete(q(table), "$name=?", arrayOf(id.toString())) }
     }
+
+    override fun createTable(name: String, columns: List<NewColumn>) = refuse { db.execSQL(DbShape.createSql(name, columns)) }
+
+    override fun addColumn(table: String, column: NewColumn) = refuse { db.execSQL(DbShape.addSql(table, column)) }
 
     private inline fun refuse(block: () -> Unit) {
         try {

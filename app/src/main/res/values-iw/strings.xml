@@ -1093,4 +1093,26 @@
     <string name="song_change_cover">החלפת עטיפה</string>
     <string name="song_remove_cover">הסרת עטיפה</string>
     <string name="song_cant_edit">אי אפשר לשנות את פרטי השיר הזה בבטחה.</string>
+    <string name="epub_chapters">פרקים</string>
+    <string name="epub_new_chapter">פרק חדש</string>
+    <string name="epub_add_paragraphs">הוספת טקסט בסוף</string>
+    <string name="epub_paragraphs_hint">טקסט (כל שורה היא פסקה)</string>
+    <string name="epub_move_up">הזזה למעלה</string>
+    <string name="epub_move_down">הזזה למטה</string>
+    <string name="epub_remove_chapter">להסיר את הפרק „%1$s” מהספר? קישורים אליו בפרקים אחרים יפסיקו לעבוד.</string>
+    <string name="epub_cant_change_chapters">אי אפשר לשנות את הפרקים של הספר הזה בבטחה.</string>
+    <string name="archive_edit_text">עריכת הטקסט</string>
+    <string name="archive_replace">החלפה בקובץ אחר</string>
+    <string name="archive_drop_text">לסגור בלי לשמור את השינויים בקובץ הזה?</string>
+    <string name="db_new_table">טבלה חדשה</string>
+    <string name="db_add_column">הוספת עמודה</string>
+    <string name="db_table_name">שם הטבלה</string>
+    <string name="db_column_name">שם העמודה</string>
+    <string name="db_name_bad">השם ריק, כבר בשימוש, או מכיל תווים שמסד נתונים לא מאפשר.</string>
+    <string name="db_type_text">טקסט</string>
+    <string name="db_type_long_text">טקסט ארוך</string>
+    <string name="db_type_number">מספר שלם</string>
+    <string name="db_type_decimal">מספר עשרוני</string>
+    <string name="db_type_date">תאריך</string>
+    <string name="db_type_yes_no">כן / לא</string>
 </resources>

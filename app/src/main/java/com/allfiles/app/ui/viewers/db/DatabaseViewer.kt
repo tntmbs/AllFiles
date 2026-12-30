@@ -1,5 +1,6 @@
 package com.allfiles.app.ui.viewers.db
 
+import com.allfiles.app.files.db.NewColumn
 import android.app.Application
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -287,8 +288,9 @@ class DatabaseViewModel(app: Application, private val file: OpenedFile) : Androi
     var message by mutableStateOf<Int?>(null)
 
     /** Runs a change; returns null when it worked, or the problem to show in the dialog. */
-    private suspend fun change(block: (DbSource, String) -> Unit): String? {
-        val name = table ?: return null
+    private suspend fun change(block: (DbSource, String) -> Unit): String? = changeIn(table) { s, t -> block(s, t ?: throw DbRefusedException(null)) }
+
+    private suspend fun changeIn(name: String?, block: (DbSource, String?) -> Unit): String? {
         val s = source ?: return null
         val ctx = getApplication<Application>()
         return try {
@@ -317,6 +319,18 @@ class DatabaseViewModel(app: Application, private val file: OpenedFile) : Androi
     suspend fun insertRow(values: Map<String, String>): String? = change { s, t -> s.insert(t, values) }
 
     suspend fun deleteRow(row: DbRow): String? = change { s, t -> s.delete(t, row.id ?: throw DbRefusedException(null)) }
+
+    suspend fun addColumn(column: NewColumn): String? = change { s, t -> s.addColumn(t, column) }
+
+    /** Makes a table and opens it. */
+    suspend fun createTable(name: String, columns: List<NewColumn>): String? {
+        val problem = changeIn(null) { s, _ -> s.createTable(name, columns) }
+        if (problem == null) {
+            tables = withContext(Dispatchers.IO) { lock.withLock { source!!.tables() } }
+            open(name)
+        }
+        return problem
+    }
 
     // ---- AI chat: reads the tables, and can change the rows of the open one
 
@@ -481,6 +495,11 @@ fun DatabaseViewer(file: OpenedFile, onHost: (DocumentHost?) -> Unit, onMessage:
         vm.loading -> CenteredProgress()
         vm.errorRes != null -> CenteredMessage(vm.errorRes!!)
         vm.table == null -> LazyColumn(Modifier.fillMaxSize()) {
+            if (vm.isEditing) item {
+                var creating by remember { mutableStateOf(false) }
+                TextButton(onClick = { creating = true }, enabled = !vm.busy, modifier = Modifier.padding(horizontal = 8.dp)) { Icon(Icons.Filled.Add, null); Text(" " + stringResource(R.string.db_new_table)) }
+                if (creating) NewTableDialog(vm.tables, onDismiss = { creating = false }) { name, cols -> vm.createTable(name, cols).also { if (it == null) creating = false } }
+            }
             item { Column(Modifier.padding(12.dp)) { ViewOnlyNote(if (vm.isEditing) R.string.db_edit_note else R.string.db_read_only) } }
             if (vm.tables.isEmpty()) item { Text(stringResource(R.string.db_no_tables), Modifier.padding(16.dp)) }
             items(vm.tables) { t ->
@@ -505,13 +524,20 @@ private fun TableView(vm: DatabaseViewModel) {
     var cell by remember { mutableStateOf<Pair<DbRow, Int>?>(null) }
     var deleting by remember { mutableStateOf<DbRow?>(null) }
     var adding by remember { mutableStateOf(false) }
+    var addingColumn by remember { mutableStateOf(false) }
+    if (addingColumn) NewColumnDialog(vm.columns, onDismiss = { addingColumn = false }) { c -> vm.addColumn(c).also { if (it == null) addingColumn = false } }
     Column(Modifier.fillMaxSize()) {
         ListItem(
             headlineContent = { Text(vm.table ?: "", fontWeight = FontWeight.SemiBold) },
             supportingContent = { Text(stringResource(R.string.db_rows, vm.rows.size, vm.total)) },
             leadingContent = { Icon(Icons.AutoMirrored.Filled.ArrowBack, null) },
             trailingContent = if (editing) {
-                { TextButton(onClick = { adding = true }) { Icon(Icons.Filled.Add, null); Text(" " + stringResource(R.string.db_add_row)) } }
+                {
+                    Row {
+                        TextButton(onClick = { addingColumn = true }) { Text(stringResource(R.string.db_add_column)) }
+                        TextButton(onClick = { adding = true }) { Icon(Icons.Filled.Add, null); Text(" " + stringResource(R.string.db_add_row)) }
+                    }
+                }
             } else null,
             modifier = Modifier.clickable { vm.open(null) },
         )

@@ -1,5 +1,7 @@
 package com.allfiles.app.ui.viewers.archive
 
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.Edit
 import android.app.Application
 import android.net.Uri
 import android.os.ParcelFileDescriptor
@@ -217,6 +219,7 @@ class ArchiveViewModel(app: Application, private val file: OpenedFile) : Android
 
     override fun discardChanges() {
         plan = null
+        openText = null
         history = emptyList()
         dropAddedFiles()
     }
@@ -274,6 +277,66 @@ class ArchiveViewModel(app: Application, private val file: OpenedFile) : Android
                 busy = null
             }
         }
+    }
+
+    /** Puts the file at [uri] in place of the one at [path], under the same name. */
+    fun replaceFile(path: String, uri: Uri, onMessage: (Int) -> Unit) = replaceWith(path, onMessage) { local ->
+        getApplication<Application>().appContainer.fileAccess.copyToFile(uri, local, MAX_ARCHIVE_EDIT_BYTES)
+    }
+
+    private fun replaceWith(path: String, onMessage: (Int) -> Unit, fill: (File) -> Unit) {
+        busy = 0
+        viewModelScope.launch {
+            try {
+                val local = File(getApplication<Application>().cacheDir, "zipadd-${System.nanoTime()}")
+                addedFiles.add(local)
+                withContext(Dispatchers.IO) { fill(local) }
+                val r = plan?.replace(path, local, MAX_ARCHIVE_EDIT_BYTES) ?: return@launch
+                r.plan?.let(::change)
+                problemText(r.problem)?.let(onMessage)
+            } catch (e: com.allfiles.app.files.FileTooLargeException) {
+                onMessage(R.string.archive_too_large_to_edit)
+            } catch (e: Throwable) {
+                onMessage(R.string.archive_add_failed)
+            } finally {
+                busy = null
+            }
+        }
+    }
+
+    /** A text file from inside the archive, open for editing. */
+    class OpenText(val path: String, val text: com.allfiles.app.files.DecodedText)
+    var openText by mutableStateOf<OpenText?>(null)
+
+    fun canEditText(item: ArchiveItem): Boolean = !item.isDirectory && item.size <= MAX_ENTRY_TEXT &&
+        com.allfiles.app.files.FileTypeDetector.byExtension(item.name.substringAfterLast('.', "").lowercase()).let { it != null && (it.isSvg || it.kind.group == com.allfiles.app.files.Group.TEXT || it.kind.group == com.allfiles.app.files.Group.TABLE) }
+
+    fun editText(item: ArchiveItem, onMessage: (Int) -> Unit) {
+        val entry = plan?.entries?.firstOrNull { it.path == item.path } ?: return
+        busy = 0
+        viewModelScope.launch {
+            try {
+                val bytes = withContext(Dispatchers.IO) {
+                    entry.added?.readBytes() ?: ByteArrayOutputStream().also { out ->
+                        ArchiveReader.extract(::openFd, password, { it == entry.original }, all = false, sink = { out })
+                    }.toByteArray()
+                }
+                openText = OpenText(item.path, com.allfiles.app.files.TextCodec.decode(bytes))
+            } catch (e: Throwable) {
+                onMessage(R.string.error_archive_extract)
+            } finally {
+                busy = null
+            }
+        }
+    }
+
+    /** Puts the edited text into the archive, in the file's own encoding. Returns a problem, or null. */
+    fun saveText(text: String, onMessage: (Int) -> Unit): Int? {
+        val o = openText ?: return null
+        if (!com.allfiles.app.files.TextCodec.canEncode(text, o.text.charset)) return R.string.error_encoding_lossy
+        openText = null
+        if (text != o.text.text) replaceWith(o.path, onMessage) { it.writeBytes(com.allfiles.app.files.TextCodec.encode(text, o.text)) }
+        return null
     }
 
     private fun displayName(uri: Uri): String? = runCatching {
@@ -411,6 +474,7 @@ class ArchiveViewModel(app: Application, private val file: OpenedFile) : Android
     }
 
     companion object {
+        private const val MAX_ENTRY_TEXT = 1L * 1024 * 1024
         val OVERWRITE_EXTENSIONS = setOf("zip", "cbz")
         fun factory(app: Application, file: OpenedFile) = viewModelFactory { initializer { ArchiveViewModel(app, file) } }
     }
@@ -432,6 +496,12 @@ fun ArchiveViewer(file: OpenedFile, onHost: (DocumentHost?) -> Unit, onOpenFile:
         vm.addFiles(uris, onMessage)
     }
     val editing = vm.plan != null
+    var replacing by remember { mutableStateOf<String?>(null) }
+    val pickReplacement = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        val path = replacing
+        if (uri != null && path != null) vm.replaceFile(path, uri, onMessage)
+    }
+    vm.openText?.let { o -> EntryTextDialog(o, onCancel = { vm.openText = null }, onSave = { vm.saveText(it, onMessage) }) }
     var renaming by remember { mutableStateOf<ArchiveItem?>(null) }
     var deleting by remember { mutableStateOf<ArchiveItem?>(null) }
     var newFolder by remember { mutableStateOf(false) }
@@ -495,6 +565,16 @@ fun ArchiveViewer(file: OpenedFile, onHost: (DocumentHost?) -> Unit, onOpenFile:
                                     Box {
                                         IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, stringResource(R.string.action_more)) }
                                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                            if (vm.canEditText(item)) DropdownMenuItem(
+                                                text = { Text(stringResource(R.string.archive_edit_text)) },
+                                                leadingIcon = { Icon(Icons.Filled.Edit, null) },
+                                                onClick = { menu = false; vm.editText(item, onMessage) },
+                                            )
+                                            if (!item.isDirectory) DropdownMenuItem(
+                                                text = { Text(stringResource(R.string.archive_replace)) },
+                                                leadingIcon = { Icon(Icons.Filled.SwapHoriz, null) },
+                                                onClick = { menu = false; replacing = item.path; pickReplacement.launch("*/*") },
+                                            )
                                             DropdownMenuItem(
                                                 text = { Text(stringResource(R.string.archive_rename)) },
                                                 leadingIcon = { Icon(Icons.Filled.DriveFileRenameOutline, null) },
@@ -516,6 +596,7 @@ fun ArchiveViewer(file: OpenedFile, onHost: (DocumentHost?) -> Unit, onOpenFile:
                             when {
                                 item.isDirectory -> vm.dir = item.path
                                 !editing -> vm.openEntry(item, onOpenFile, onMessage)
+                                vm.canEditText(item) -> vm.editText(item, onMessage)
                             }
                         },
                     )
@@ -580,6 +661,38 @@ fun ArchiveViewer(file: OpenedFile, onHost: (DocumentHost?) -> Unit, onOpenFile:
             dismissButton = { TextButton(onClick = { deleting = null }) { Text(stringResource(R.string.action_cancel)) } },
         )
     }
+}
+
+/** Edits a text file of the archive on the whole screen. */
+@Composable
+private fun EntryTextDialog(open: ArchiveViewModel.OpenText, onCancel: () -> Unit, onSave: (String) -> Int?) {
+    var text by remember(open) { mutableStateOf(open.text.text) }
+    var problem by remember(open) { mutableStateOf<Int?>(null) }
+    var leaving by remember(open) { mutableStateOf(false) }
+    val close = { if (text == open.text.text) onCancel() else leaving = true }
+    androidx.compose.ui.window.Dialog(onDismissRequest = close, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)) {
+        androidx.compose.material3.Surface(Modifier.fillMaxSize()) {
+            Column(Modifier.padding(12.dp)) {
+                Text(open.path.substringAfterLast('/'), style = MaterialTheme.typography.titleMedium.copy(textDirection = TextDirection.Content), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                OutlinedTextField(
+                    value = text, onValueChange = { text = it; problem = null },
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace),
+                    modifier = Modifier.weight(1f).fillMaxWidth().padding(vertical = 8.dp),
+                )
+                problem?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = close) { Text(stringResource(R.string.action_cancel)) }
+                    TextButton(onClick = { problem = onSave(text) }) { Text(stringResource(R.string.action_ok)) }
+                }
+            }
+        }
+    }
+    if (leaving) AlertDialog(
+        onDismissRequest = { leaving = false },
+        text = { Text(stringResource(R.string.archive_drop_text)) },
+        confirmButton = { TextButton(onClick = { leaving = false; onCancel() }) { Text(stringResource(R.string.action_discard)) } },
+        dismissButton = { TextButton(onClick = { leaving = false }) { Text(stringResource(R.string.action_cancel)) } },
+    )
 }
 
 /** Asks for a file or folder name; [onOk] returns a problem to show, or null when it was accepted. */

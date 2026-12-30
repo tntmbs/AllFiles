@@ -91,6 +91,13 @@ class ArchivePlan private constructor(val entries: List<PlanEntry>) {
         return Result(ArchivePlan(entries + PlanEntry(path, false, file.length(), System.currentTimeMillis(), added = file)))
     }
 
+    /** Gives the file at [path] new content, taken from [file]. */
+    fun replace(path: String, file: File, maxTotal: Long): Result {
+        val old = byPath[path]?.takeIf { !it.isDirectory } ?: return Result(problem = PlanProblem.BAD_NAME)
+        if (totalSize - old.size.coerceAtLeast(0) + file.length() > maxTotal) return Result(problem = PlanProblem.TOO_LARGE)
+        return Result(ArchivePlan(entries.map { if (it.path == path) it.copy(size = file.length(), modified = System.currentTimeMillis(), original = null, added = file) else it }))
+    }
+
     data class Result(val plan: ArchivePlan? = null, val problem: PlanProblem? = null)
 
     companion object {

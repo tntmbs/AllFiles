@@ -1088,4 +1088,26 @@
     <string name="song_change_cover">Change cover</string>
     <string name="song_remove_cover">Remove cover</string>
     <string name="song_cant_edit">The details of this song can’t be changed safely.</string>
+    <string name="epub_chapters">Chapters</string>
+    <string name="epub_new_chapter">New chapter</string>
+    <string name="epub_add_paragraphs">Add text at the end</string>
+    <string name="epub_paragraphs_hint">Text (each line is a paragraph)</string>
+    <string name="epub_move_up">Move up</string>
+    <string name="epub_move_down">Move down</string>
+    <string name="epub_remove_chapter">Remove the chapter “%1$s” from the book? Links to it in other chapters will stop working.</string>
+    <string name="epub_cant_change_chapters">The chapters of this book can’t be changed safely.</string>
+    <string name="archive_edit_text">Edit text</string>
+    <string name="archive_replace">Replace with a file</string>
+    <string name="archive_drop_text">Close without keeping the changes to this file?</string>
+    <string name="db_new_table">New table</string>
+    <string name="db_add_column">Add column</string>
+    <string name="db_table_name">Table name</string>
+    <string name="db_column_name">Column name</string>
+    <string name="db_name_bad">This name is empty, already used, or has characters a database doesn’t allow.</string>
+    <string name="db_type_text">Text</string>
+    <string name="db_type_long_text">Long text</string>
+    <string name="db_type_number">Whole number</string>
+    <string name="db_type_decimal">Decimal number</string>
+    <string name="db_type_date">Date</string>
+    <string name="db_type_yes_no">Yes / no</string>
 </resources>
